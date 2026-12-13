@@ -31,7 +31,8 @@ public static class FoundationBuild
             throw new InvalidOperationException("Bootstrap must be empty for Phase 002.");
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
             scenes = new[] { Bootstrap },
-            locationPathName = "../Builds/Client/Eternal.exe",
+            locationPathName = Environment.GetEnvironmentVariable("ETERNAL_SIDE_BUILD") == "1"
+                ? "../Builds/Client-007d-share/Eternal.exe" : "../Builds/Client/Eternal.exe",
             target = BuildTarget.StandaloneWindows64,
             options = BuildOptions.Development
         });

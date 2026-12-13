@@ -37,6 +37,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     private ProgressNotice experience;
     private string expFeedback;
     private float expFeedbackUntil;
+    private float levelGlowUntil;
+    private int levelGlowLevel;
     private bool expTesting;
     private bool expUiObserved;
     private Vector3 localServerPos, localServerTarget;
@@ -247,7 +249,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         localTag = string.Empty;
         localStats = null;
         experience = null;
-        expFeedbackUntil = 0;
+        expFeedbackUntil = levelGlowUntil = 0;
         localDead = false;
         localHitFlash = 0f;
         localAttackPulse = 0f;
@@ -395,7 +397,12 @@ public sealed class PrototypeWorld : MonoBehaviour
                     if (experience.Gain > 0)
                     {
                         expFeedback = $"+{experience.Gain} EXP";
-                        if (experience.Levels > 0) expFeedback += $"   Level up! Lv {experience.Level}";
+                        if (experience.Levels > 0)
+                        {
+                            expFeedback += $"   Level up! Lv {experience.Level}";
+                            levelGlowUntil = Time.unscaledTime + 4f;
+                            levelGlowLevel = experience.Level;
+                        }
                         expFeedbackUntil = Time.unscaledTime + 3f;
                     }
                     break;
@@ -1592,6 +1599,39 @@ public sealed class PrototypeWorld : MonoBehaviour
         GUI.contentColor = prevColor;
     }
 
+    private void DrawLevelUp()
+    {
+        float remaining = levelGlowUntil - Time.unscaledTime;
+        if (remaining <= 0 || player == null || screenState != ClientScreenState.InWorld) return;
+        float age = 4f - remaining;
+        var original = GUI.color;
+        float alpha = Mathf.Clamp01(remaining * 2f);
+        var pos = view.WorldToScreenPoint(player.transform.position);
+        if (pos.z > 0 && age < 2f)
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                float t = Mathf.Clamp01((age - (i % 4) * 0.09f) / 1.7f);
+                float angle = i * Mathf.PI / 12f + t * 2f;
+                float radius = 25f + 55f * Mathf.Sin(t * Mathf.PI);
+                float x = pos.x + radius * Mathf.Cos(angle);
+                float y = Screen.height - pos.y + radius * .35f * Mathf.Sin(angle) - 145f * t;
+                GUI.color = new Color(1f, .82f, .25f, Mathf.Sin(t * Mathf.PI));
+                GUI.DrawTexture(new Rect(x - 1, y - 7, 2, 14), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(x - 4, y - 1, 8, 2), Texture2D.whiteTexture);
+            }
+        }
+        var rect = new Rect((Screen.width - 300) / 2f, 66, 300, 54);
+        GUI.color = new Color(.08f, .055f, .025f, .88f * alpha);
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        GUI.color = new Color(1f, .83f, .34f, alpha);
+        var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter,
+            fontSize = 24, fontStyle = FontStyle.Bold };
+        style.normal.textColor = Color.white;
+        GUI.Label(rect, $"LEVEL UP!   Lv {levelGlowLevel}", style);
+        GUI.color = original;
+    }
+
     private void OnGUI()
     {
         if (!link.LegacyAutoSync)
@@ -1712,6 +1752,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             }
         }
 
+        DrawLevelUp();
         if (!string.IsNullOrEmpty(combatStatusBanner) && screenState == ClientScreenState.InWorld)
         {
             GUI.Box(new Rect(Screen.width * 0.5f - 140f, 14f, 280f, 28f), combatStatusBanner);

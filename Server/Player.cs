@@ -34,6 +34,11 @@ internal sealed class Player : ICombatActor
         var derived = StatCalculator.Compute(Stats.ClassId, result.State.Level, Stats.Base);
         MaxHp = derived.MaxHp;
         MaxSp = derived.MaxSp;
+        if (Stats.Level < result.State.Level && IsAlive)
+        {
+            CurrentHp = MaxHp;
+            CurrentSp = MaxSp;
+        }
         CurrentHp = Math.Clamp(CurrentHp, 0, MaxHp);
         CurrentSp = Math.Clamp(CurrentSp, 0, MaxSp);
         AttackPower = derived.Attack;

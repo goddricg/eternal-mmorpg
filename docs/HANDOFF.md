@@ -318,3 +318,9 @@ A held SQLite writer originally blocked a transfer tick for 6032 ms. A bounded b
 At 23:04 ICT all seven regression suites (007-C through 003) exited 0 in Builds/reg007dchecked.txt using copies with matching server and Unity script assembly hashes. Both combat clients saw 12 damage events, one death and zero duplicates. The 007-D suite passed three consecutive times (007d-checked.txt and 007d-repeat1/2.txt). Across the three held-writer samples, 211 ticks, peak tick 4.5401 ms, peak outbound depth 11 and zero slow drops. The 34 ticks tagged REWARD_TICK peaked at 2.9491 ms.
 
 Next authorized step is SAN manual QA on the draft branch using README.md. Do not merge 007-D or begin 007-E without SAN approval.
+
+## 007-D | SAN manual QA and revision | 2026-12-13 23:16 ICT
+
+SAN reported 7/7 PASS on 47cea9b. Level 2 appeared in Status, but SAN did not see the notification or any effect. SAN requested full HP/SP at level-up and proportional EXP for all damage contributors and waived retesting. The client now has a four-second LEVEL UP banner and gold sparkles. Original sessions stayed on their previous binaries and database.
+
+Mew built the Windows Unity side build and published the .NET server. Updated expected results for v4, shared awards and full vitals. No runtime, migration or regression retest for this revision at SAN's request. Previous automated and manual results apply to the previous rules only. Keep PR #7 in draft pending explicit merge authorization. No 007-E work.

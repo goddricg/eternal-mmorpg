@@ -7,7 +7,7 @@ namespace Eternal.Server.Persistence;
 // SQLite (WAL mode) implementation of IPersistenceStore per ADR-002 and ADR-003.
 internal sealed partial class SqlitePersistenceStore : IPersistenceStore
 {
-    public const int LatestSchemaVersion = 3;
+    public const int LatestSchemaVersion = 4;
 
     private readonly object dbLock = new();
     private readonly Dictionary<Guid, long> committedVitals = new();
@@ -170,6 +170,23 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                         INSERT INTO schema_migrations VALUES(3,'Combat reward receipts',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
                         """);
                     current = 3;
+                }
+
+                if (current < 4)
+                {
+                    ExecuteNonQuery(conn, tx, """
+                        CREATE TABLE reward_shares (
+                            run_id TEXT NOT NULL, outcome_id INTEGER NOT NULL,
+                            character_id TEXT NOT NULL REFERENCES characters(character_id),
+                            damage INTEGER NOT NULL CHECK(damage >= 0),
+                            amount INTEGER NOT NULL CHECK(amount >= 0),
+                            PRIMARY KEY(run_id,outcome_id,character_id),
+                            FOREIGN KEY(run_id,outcome_id) REFERENCES reward_receipts(run_id,outcome_id)
+                        );
+                        INSERT INTO reward_shares SELECT run_id,outcome_id,character_id,0,amount FROM reward_receipts;
+                        INSERT INTO schema_migrations VALUES(4,'Damage shares',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                        """);
+                    current = 4;
                 }
 
                 tx.Commit();
@@ -523,7 +540,8 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
 
                 using var statsCmd = conn.CreateCommand();
                 statsCmd.Transaction = tx;
-                statsCmd.CommandText = "UPDATE character_stats SET current_hp = $hp, current_sp = $sp, updated_utc = $u WHERE character_id = $id;";
+                statsCmd.CommandText = "UPDATE character_stats SET current_hp = CASE WHEN level > $captured AND $hp > 0 THEN current_hp ELSE $hp END, current_sp = CASE WHEN level > $captured THEN current_sp ELSE $sp END, updated_utc = $u WHERE character_id = $id;";
+                var captured = statsCmd.Parameters.Add("$captured", SqliteType.Integer);
                 var pHp = statsCmd.Parameters.Add("$hp", SqliteType.Integer);
                 var pSp = statsCmd.Parameters.Add("$sp", SqliteType.Integer);
                 var pU = statsCmd.Parameters.Add("$u", SqliteType.Text);
@@ -547,6 +565,7 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
 
                     if (rows == 1 && u.CurrentHp.HasValue && u.CurrentSp.HasValue)
                     {
+                        captured.Value = u.Level;
                         pHp.Value = u.CurrentHp.Value;
                         pSp.Value = u.CurrentSp.Value;
                         pU.Value = updatedIso;

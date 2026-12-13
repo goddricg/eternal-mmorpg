@@ -703,6 +703,7 @@ async Task Serve(TcpClient peer)
                                 Send(stream, AccountProtocol.FormatCharErr(AccountProtocol.ErrInUse));
                                 continue;
                             }
+                            await world.BeginProgressLoad(targetCharId);
                             // Re-read position after the previous character lock was released.
                             ch = store.FindCharacterById(targetCharId) ?? throw new PersistenceException("Missing character");
                             var rawStats = store.FindCharacterStats(ch.CharacterId)
@@ -759,7 +760,11 @@ async Task Serve(TcpClient peer)
                             Log($"PERSIST_ERROR enter_world {id:N} {e.Message}");
                             Send(stream, AccountProtocol.FormatCharErr(AccountProtocol.ErrStorage));
                         }
-                        finally { entering.TryRemove(targetCharId, out _); }
+                        finally
+                        {
+                            world.EndProgressLoad(targetCharId);
+                            entering.TryRemove(targetCharId, out _);
+                        }
                         continue;
                     }
 

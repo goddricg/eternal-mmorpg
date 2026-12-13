@@ -60,7 +60,7 @@ def unity():
         for n in [25, 50, 75]:
             assert f"EXP_UI gain=25 exp={n}" in lines
         msg = next(line for line in lines if "EXP_UI PASS" in line)
-        assert "+25 EXP" in msg and "Level up! Lv 2" in msg and "0 / 200" in msg and "/165 sp=60/65" in msg
+        assert "+25 EXP" in msg and "Level up! Lv 2" in msg and "0 / 200" in msg and "hp=165/165 sp=65/65" in msg
         print(msg)
     assert sql("SELECT level,exp,class_id,stat_str,stat_agi,stat_vit,stat_int,stat_dex,stat_luk "
                "FROM character_stats", path=path) == [(2, 0, "villager", 5, 5, 5, 5, 5, 5)]
@@ -89,10 +89,19 @@ with server("duel") as proc:
         c.read_until(lambda s: s.startswith("CDEATH "))
     winner = 0 if a.death_events[-1]["killer"] == a.entity_id else 1
     killer, other = (a,b) if winner == 0 else (b,a)
-    grant = killer.read_until(lambda s: s.startswith("EXP "))[-1].split()
-    assert grant[1:] == [ids[winner], "1", "25", "100", "25", "0"]
-    assert not any(s.startswith("EXP ") for s in other.drain_for(.25))
-    assert progress(other)[3] == "0"
+    hits = [e for e in a.damage_events if e["target"] == 100001]
+    damage = [sum(e["dmg"] for e in hits if e["attacker"] == c.entity_id) for c in (a, b)]
+    assert sum(damage) == 120 and min(damage) > 0
+    gains = [d * 25 // 120 for d in damage]
+    if sum(gains) < 25:
+        first = 0 if hits[0]["attacker"] == a.entity_id else 1
+        gains[max([first, 1 - first], key=lambda i: damage[i] * 25 % 120)] += 1
+    for i, client in enumerate((a, b)):
+        grant = client.read_until(lambda s: s.startswith("EXP "))[-1].split()
+        assert grant[1:] == [ids[i], "1", str(gains[i]), "100", str(gains[i]), "0"]
+        assert int(progress(client)[3]) == gains[i]
+    initial = gains[winner]
+    assert dict(sql("SELECT character_id,amount FROM reward_shares")) == dict(zip(ids, gains))
     assert sql("SELECT character_id,amount FROM reward_receipts") == [(ids[winner],25)]
     killer.send("LOGOUT")
     killer.read_until(lambda s: s == "LOGOUT_OK")
@@ -103,12 +112,13 @@ with server("duel") as proc:
 # Reconstruct a v2 fixture using only mock rows, leaving the original run intact.
 legacy = run / "legacy.db"
 shutil.copyfile(db, legacy)
+sql("DROP TABLE reward_shares", path=legacy)
 sql("DROP TABLE reward_receipts", path=legacy)
-sql("DELETE FROM schema_migrations WHERE version=3", path=legacy)
+sql("DELETE FROM schema_migrations WHERE version>=3", path=legacy)
 with server("migrated", legacy):
-    assert sql("SELECT max(version) FROM schema_migrations", path=legacy) == [(3,)]
-    assert sql("SELECT exp FROM character_stats WHERE character_id=?", (ids[winner],), legacy) == [(25,)]
-    print("PASS v2 to v3 migration")
+    assert sql("SELECT max(version) FROM schema_migrations", path=legacy) == [(4,)]
+    assert sql("SELECT exp FROM character_stats WHERE character_id=?", (ids[winner],), legacy) == [(initial,)]
+    print("PASS v2 to v4 migration")
 user, pwd = [("exp_one","Fixture_001"),("exp_two","Fixture_002")][winner]
 
 
@@ -122,7 +132,7 @@ def relog():
 # cannot be recovered here. Restart must never manufacture an extra reward.
 with server("before-commit") as proc:
     c = relog()
-    assert progress(c)[3] == "25"
+    assert progress(c)[3] == str(initial)
     with contextlib.closing(sqlite3.connect(db)) as blocker:
         blocker.execute("BEGIN IMMEDIATE")
         attack(c)
@@ -136,7 +146,7 @@ with server("before-commit") as proc:
 
 with server("restart") as proc:
     c = relog()
-    assert progress(c)[3] == "25"
+    assert progress(c)[3] == str(initial)
     with contextlib.closing(sqlite3.connect(db)) as blocker:
         blocker.execute("BEGIN IMMEDIATE")
         attack(c)
@@ -152,25 +162,25 @@ with server("restart") as proc:
     proc.wait()
 with server("failure"):
     c = relog()
-    assert progress(c)[3] == "50"
+    assert progress(c)[3] == str(initial + 25)
     sql("CREATE TRIGGER fail_reward BEFORE UPDATE OF exp ON character_stats BEGIN SELECT RAISE(ABORT,'fixture'); END")
     attack(c)
     c.read_until(lambda s: s == "ERROR STORAGE")
-    assert progress(c)[3] == "50"
+    assert progress(c)[3] == str(initial + 25)
     assert sql("SELECT count(*) FROM reward_receipts") == [(2,)]
     sql("DROP TRIGGER fail_reward")
     attack(c)
-    assert c.read_until(lambda s: s.startswith("EXP "))[-1].split()[3] == "75"
+    assert c.read_until(lambda s: s.startswith("EXP "))[-1].split()[3] == str(initial + 50)
     c.close()
     print("PASS restart identity, disconnect, abrupt stop, storage rollback and next kill")
 
 sql("UPDATE character_stats SET current_hp=3 WHERE character_id=?", (ids[winner],))
 with server("death"):
     c = relog()
-    assert progress(c)[3] == "75"
+    assert progress(c)[3] == str(initial + 50)
     attack(c)
     c.read_until(lambda s: s.startswith("CDEATH "))
-    assert c.is_dead and progress(c)[3] == "75"
+    assert c.is_dead and progress(c)[3] == str(initial + 50)
     c.close()
     assert sql("SELECT count(*) FROM reward_receipts") == [(3,)]
     print("PASS no reward for player death")

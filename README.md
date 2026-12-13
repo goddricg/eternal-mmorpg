@@ -152,4 +152,6 @@ dotnet run --project Tests/VitalsOrder
 python -B -u Tests/phase007d.py
 ```
 
-The test uses 127.0.0.1 port 47778 and disposable databases under Builds/phase007d-test. For manual testing use a dedicated database with --db on port 47777, then Tools/Play-Local.ps1 -Players 2. Register two test accounts. Have one character deliver four killing blows in Map_B. Verify 25, 50 and 75 EXP, then level 2 at 0/200 with maximum HP/SP of 165/65. Check that the observer earns nothing, current vitals do not refill and the level survives logout and login.
+The test uses 127.0.0.1 port 47778 and disposable databases under Builds/phase007d-test. For manual testing use a dedicated database with --db on port 47777, then Tools/Play-Local.ps1 -Players 2. Register two test accounts. Four solo kills in Map_B advance a new character to level 2 at 0/200 with HP/SP restored to 165/65. A bystander earns nothing. Participants share 25 EXP in proportion to effective damage.
+
+For a side build publish the server to Builds/Server-007d-share and set ETERNAL_SIDE_BUILD=1 for the FoundationBuild.Windows Unity process. Launch with .\Tools\Play-Local.ps1 -ShareBuild -Players 2. This uses loopback port 47779 and a separate manual007d-share.db. The default launcher still uses the regular build on 47777.

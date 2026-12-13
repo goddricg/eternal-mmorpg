@@ -57,7 +57,7 @@ internal static class RewardChecks
         Parallel.Invoke(() => store.SaveCharactersAndVitalsBatch([stale], now),
             () => Parallel.For(2, 5, n => store.CommitReward(kill with { Outcome = n, Entity = 100000 + n })));
         var stats = store.FindCharacterStats(id)!;
-        Check(stats.Level == 2 && stats.Exp == 0 && stats.CurrentHp == 144 && stats.CurrentSp == 60);
+        Check(stats.Level == 2 && stats.Exp == 0 && stats.CurrentHp == 165 && stats.CurrentSp == 65);
         Check(store.FindCharacterStats(alt)!.Exp == 0);
         Check(store.CommitReward(kill with { Run = Guid.NewGuid() }).State == new Progress(2, 25));
         Console.WriteLine("PASS ownership, atomic rollback, duplicate/conflict, replay, new run, concurrent autosave, isolation");

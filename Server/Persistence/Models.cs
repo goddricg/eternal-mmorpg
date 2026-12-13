@@ -38,7 +38,7 @@ internal readonly record struct CharacterPersistenceSnapshot(
     float PosX,
     float PosZ,
     int? CurrentHp,
-    int? CurrentSp)
+    int? CurrentSp, int Level = 1)
 {
     // Snapshots are captured under the world lock. Only this process can have pending writes.
     private static long nextSequence;
