@@ -2,13 +2,40 @@ using System;
 using UnityEngine;
 
 // Original test sprite, bottom-center pivot at the soles.
-// Visual palette is deterministically bound to player/entity identity across all clients.
+// Visual palette is deterministically bound to player/character identity across all clients.
 internal static class Traveler
 {
     public const int PaletteCount = 4;
 
     public static int PaletteForEntity(int entityId) =>
         entityId > 0 ? (entityId - 1) % PaletteCount : 0;
+
+    public static int PaletteForIdentity(string tag, int entityId)
+    {
+        if (string.IsNullOrEmpty(tag) || IsLegacyEntityTag(tag))
+            return PaletteForEntity(entityId);
+
+        unchecked
+        {
+            uint hash = 2166136261u;
+            for (int i = 0; i < tag.Length; i++)
+            {
+                char c = char.ToLowerInvariant(tag[i]);
+                hash ^= c;
+                hash *= 16777619u;
+            }
+            return (int)(hash % PaletteCount);
+        }
+    }
+
+    private static bool IsLegacyEntityTag(string tag)
+    {
+        int dash = tag.IndexOf('-');
+        if (dash < 2 || tag[0] != 'E') return false;
+        for (int i = 1; i < dash; i++)
+            if (tag[i] < '0' || tag[i] > '9') return false;
+        return true;
+    }
 
     public static Sprite Create(bool back) => Create(back, 0);
 

@@ -6,6 +6,14 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using Map = Eternal.Shared.Map;
 
+public enum ClientScreenState
+{
+    Disconnected,
+    Login,
+    CharacterSelect,
+    InWorld
+}
+
 public sealed class PrototypeWorld : MonoBehaviour
 {
     private const float LocalSmoothingRate = 22f;
@@ -21,15 +29,33 @@ public sealed class PrototypeWorld : MonoBehaviour
     private Map map;
     private int generation = -1;
     private int localEntityId;
+    private string localCharacterId = string.Empty;
     private string localTag = string.Empty;
     private Vector3 localServerPos, localServerTarget;
     private bool localMoving;
     private float localLastUpdateTime;
     private Vector3 facing = Vector3.back;
     private float yaw, fps;
+
+    // Phase 006 lobby & auth UI state
+    private ClientScreenState screenState = ClientScreenState.Disconnected;
+    private readonly AuthLobbyUI lobbyUi = new AuthLobbyUI();
+    private AuthIdentity authAccount;
+    private readonly List<CharacterSummary> characters = new List<CharacterSummary>();
+    private readonly List<CharacterSummary> stagedCharacters = new List<CharacterSummary>();
+    private int maxCharacterSlots = AccountProtocol.DefaultMaxCharacterSlots;
+    private string selectedCharacterId = string.Empty;
+    private string uiFeedback = string.Empty;
+
+    // Automated test mode flags
     private bool worldTesting;
     private bool mpTesting;
     private string mpRole = string.Empty;
+    private bool authTesting;
+    private string authTestUser = string.Empty;
+    private string authTestPass = string.Empty;
+    private string authTestChar = string.Empty;
+    private string authTestMode = string.Empty;
 
     private readonly Dictionary<int, RemotePlayerView> remotes = new Dictionary<int, RemotePlayerView>();
     private bool inSnapshot;
@@ -52,6 +78,12 @@ public sealed class PrototypeWorld : MonoBehaviour
         obj.GetComponent<Renderer>().sharedMaterial = paint;
         obj.GetComponent<Collider>().enabled = false;
         return obj.transform;
+    }
+
+    private static string ArgValue(string[] args, string key)
+    {
+        int i = Array.IndexOf(args, key);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : string.Empty;
     }
 
     private void Start()
@@ -107,9 +139,12 @@ public sealed class PrototypeWorld : MonoBehaviour
         var args = Environment.GetCommandLineArgs();
         worldTesting = Array.IndexOf(args, "--world-test") >= 0;
         mpTesting = Array.IndexOf(args, "--mp-test") >= 0;
-        int roleIdx = Array.IndexOf(args, "--mp-role");
-        if (roleIdx >= 0 && roleIdx + 1 < args.Length)
-            mpRole = args[roleIdx + 1];
+        mpRole = ArgValue(args, "--mp-role");
+        authTesting = Array.IndexOf(args, "--auth-test") >= 0;
+        authTestUser = ArgValue(args, "--auth-user");
+        authTestPass = ArgValue(args, "--auth-pass");
+        authTestChar = ArgValue(args, "--auth-char");
+        authTestMode = ArgValue(args, "--auth-mode");
 
         SetVisible(false);
     }
@@ -130,6 +165,16 @@ public sealed class PrototypeWorld : MonoBehaviour
         remotes.Clear();
         inSnapshot = false;
         stagedSnapshot.Clear();
+    }
+
+    private void ExitWorldVisuals()
+    {
+        ClearRemotes();
+        map = null;
+        generation = -1;
+        localEntityId = 0;
+        localTag = string.Empty;
+        SetVisible(false);
     }
 
     private void SwitchMap(Map next, int seq, Vector3 arrival)
@@ -162,13 +207,115 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             switch (evt.Kind)
             {
+                case NetworkEventKind.Connected:
+                    uiFeedback = string.Empty;
+                    if (!link.LegacyAutoSync)
+                    {
+                        screenState = ClientScreenState.Login;
+                        authAccount = null;
+                        characters.Clear();
+                        selectedCharacterId = string.Empty;
+                    }
+                    break;
+
                 case NetworkEventKind.Disconnected:
-                    ClearRemotes();
-                    map = null;
-                    generation = -1;
-                    localEntityId = 0;
-                    localTag = string.Empty;
-                    SetVisible(false);
+                    ExitWorldVisuals();
+                    screenState = ClientScreenState.Disconnected;
+                    authAccount = null;
+                    characters.Clear();
+                    selectedCharacterId = string.Empty;
+                    localCharacterId = string.Empty;
+                    break;
+
+                case NetworkEventKind.AuthOk:
+                    authAccount = evt.Auth;
+                    lobbyUi.ClearPasswords();
+                    uiFeedback = $"Signed in as {authAccount.Username}";
+                    screenState = ClientScreenState.CharacterSelect;
+                    characters.Clear();
+                    selectedCharacterId = string.Empty;
+                    Debug.Log($"AUTH_CLIENT OK account={authAccount.AccountId} user={authAccount.Username}");
+                    link.RequestCharList();
+                    break;
+
+                case NetworkEventKind.AuthError:
+                    uiFeedback = AuthLobbyUI.FriendlyAuthError(evt.Code);
+                    Debug.Log($"AUTH_CLIENT ERR {evt.Code}");
+                    break;
+
+                case NetworkEventKind.LoggedOut:
+                    ExitWorldVisuals();
+                    authAccount = null;
+                    characters.Clear();
+                    selectedCharacterId = string.Empty;
+                    localCharacterId = string.Empty;
+                    uiFeedback = "Logged out.";
+                    screenState = ClientScreenState.Login;
+                    Debug.Log("AUTH_CLIENT LOGOUT_OK");
+                    break;
+
+                case NetworkEventKind.CharListBegin:
+                    stagedCharacters.Clear();
+                    maxCharacterSlots = evt.MaxSlots;
+                    break;
+
+                case NetworkEventKind.CharListItem:
+                    stagedCharacters.Add(evt.Character);
+                    break;
+
+                case NetworkEventKind.CharListEnd:
+                    characters.Clear();
+                    characters.AddRange(stagedCharacters);
+                    stagedCharacters.Clear();
+                    bool stillExists = false;
+                    foreach (var ch in characters)
+                        if (ch.CharacterId == selectedCharacterId) { stillExists = true; break; }
+                    if (!stillExists)
+                        selectedCharacterId = characters.Count > 0 ? characters[0].CharacterId : string.Empty;
+                    Debug.Log($"AUTH_CLIENT CHAR_LIST count={characters.Count}");
+                    break;
+
+                case NetworkEventKind.CharCreated:
+                    characters.Add(evt.Character);
+                    selectedCharacterId = evt.Character.CharacterId;
+                    lobbyUi.ClearNewCharacterInput();
+                    uiFeedback = $"Created character {evt.Character.Name} in {evt.Character.MapId}.";
+                    Debug.Log($"AUTH_CLIENT CHAR_CREATED {evt.Character.CharacterId} {evt.Character.Name}");
+                    break;
+
+                case NetworkEventKind.CharSelected:
+                    selectedCharacterId = evt.Character.CharacterId;
+                    uiFeedback = $"Selected {evt.Character.Name} ({evt.Character.MapId}).";
+                    break;
+
+                case NetworkEventKind.CharError:
+                    uiFeedback = AuthLobbyUI.FriendlyCharError(evt.Code);
+                    Debug.Log($"AUTH_CLIENT CHAR_ERR {evt.Code}");
+                    break;
+
+                case NetworkEventKind.WorldEntered:
+                    localEntityId = evt.WorldEntry.EntityId;
+                    localCharacterId = evt.WorldEntry.CharacterId;
+                    localTag = evt.WorldEntry.Name;
+                    screenState = ClientScreenState.InWorld;
+                    uiFeedback = string.Empty;
+                    Debug.Log($"AUTH_CLIENT WORLD_ENTERED entity={localEntityId} char={localCharacterId} name={localTag} map={evt.WorldEntry.MapId} x={evt.WorldEntry.X:F4} z={evt.WorldEntry.Z:F4}");
+                    break;
+
+                case NetworkEventKind.WorldLeft:
+                    ExitWorldVisuals();
+                    screenState = ClientScreenState.CharacterSelect;
+                    uiFeedback = "Returned to Character Select (progress saved).";
+                    link.RequestCharList();
+                    break;
+
+                case NetworkEventKind.AuthRequired:
+                    uiFeedback = "Authentication required.";
+                    screenState = ClientScreenState.Login;
+                    break;
+
+                case NetworkEventKind.StorageError:
+                    uiFeedback = "Server storage error occurred.";
                     break;
 
                 case NetworkEventKind.MapChange:
@@ -203,7 +350,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                     break;
 
                 case NetworkEventKind.LegacyPos:
-                    HandleLegacyPos(evt.RawLine);
+                    HandleLegacyPos(evt.Code);
                     break;
             }
         }
@@ -212,6 +359,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private void HandleMapChange(MapChangeNotice notice)
     {
         localEntityId = notice.EntityId;
+        screenState = ClientScreenState.InWorld;
         var next = Map.All[notice.MapId];
         var arrival = new Vector3(notice.X, 0f, notice.Z);
         if (next != map || notice.Generation != generation)
@@ -222,6 +370,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         localEntityId = state.EntityId;
         localTag = state.Tag;
+        screenState = ClientScreenState.InWorld;
         var next = Map.All[state.MapId];
         var point = new Vector3(state.X, 0f, state.Z);
         var target = new Vector3(state.TargetX, 0f, state.TargetZ);
@@ -254,6 +403,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             float.Parse(fields[3], CultureInfo.InvariantCulture),
             0f,
             float.Parse(fields[4], CultureInfo.InvariantCulture));
+        screenState = ClientScreenState.InWorld;
         if (next != map || seq != generation)
             SwitchMap(next, seq, point);
         else if (point != localServerPos)
@@ -263,6 +413,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         localLastUpdateTime = Time.unscaledTime;
         player.transform.position = point;
         shadow.position = point;
+        localRing.position = point;
     }
 
     private void HandleSpawn(EntitySnapshot state)
@@ -290,7 +441,6 @@ public sealed class PrototypeWorld : MonoBehaviour
             return;
         }
 
-        // Purge any stale remote entities not present in the authoritative snapshot.
         var toRemove = new List<int>();
         foreach (int existingId in remotes.Keys)
         {
@@ -317,7 +467,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             existing.ApplyState(state);
             return;
         }
-        int palette = Traveler.PaletteForEntity(state.EntityId);
+        int palette = Traveler.PaletteForIdentity(state.Tag, state.EntityId);
         var created = new RemotePlayerView(state, frontPalettes[palette], shadowMat);
         remotes[state.EntityId] = created;
         if (logEvent)
@@ -333,7 +483,6 @@ public sealed class PrototypeWorld : MonoBehaviour
             remote.ApplyState(state);
             return;
         }
-        // Self-heal if an update arrives for an entity missing locally.
         link.RequestSnapshot();
     }
 
@@ -390,7 +539,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         view.transform.SetPositionAndRotation(player.transform.position - rotation * Vector3.forward * 18, rotation);
         player.transform.rotation = rotation;
         player.flipX = Vector3.Dot(facing, view.transform.right) < 0;
-        int palette = Traveler.PaletteForEntity(localEntityId);
+        int palette = Traveler.PaletteForIdentity(localTag, localEntityId);
         player.sprite = Vector3.Dot(facing, view.transform.forward) > .2f ? backPalettes[palette] : frontPalettes[palette];
     }
 
@@ -419,9 +568,10 @@ public sealed class PrototypeWorld : MonoBehaviour
         fps = Mathf.Lerp(fps, 1 / Mathf.Max(Time.unscaledDeltaTime, .001f), .1f);
         DrainNetworkEvents();
 
-        if (map == null)
+        if (map == null || screenState != ClientScreenState.InWorld)
         {
             if (mpTesting) ExerciseMultiplayer();
+            if (authTesting) ExerciseAuthPersistence();
             return;
         }
 
@@ -438,13 +588,15 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (mouse != null && mouse.leftButton.wasPressedThisFrame)
         {
             Vector2 screen = mouse.position.ReadValue();
-            if (screen.x > 336 || screen.y < Screen.height - 106) SelectGround(screen);
+            if (screen.x > 360 || screen.y < Screen.height - 114) SelectGround(screen);
         }
 
         if (worldTesting) Exercise();
         if (mpTesting) ExerciseMultiplayer();
+        if (authTesting) ExerciseAuthPersistence();
     }
 
+    // Phase 004 regression runner (--world-test).
     private int requested = -1;
     private float waitUntil;
     private void Exercise()
@@ -474,7 +626,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         Debug.Log("Orbit 180 ray " + marker.position);
     }
 
-    // Automated live two-client Unity multiplayer verification (--mp-test --mp-role A|B).
+    // Phase 005 regression runner (--mp-test --mp-role A|B).
     private int mpStage;
     private int mpPeerId;
     private float mpStageTime;
@@ -494,16 +646,16 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         switch (mpStage)
         {
-            case 0: // Wait for B to appear in Map_A.
+            case 0:
                 if (map == null || map.Id != "Map_A" || remotes.Count != 1) return;
                 mpPeerId = FirstRemote().EntityId;
-                Debug.Log($"MP_TEST A_SEES_B_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForEntity(localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                Debug.Log($"MP_TEST A_SEES_B_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForIdentity(localTag, localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
                 link.Walk("Map_A", generation, new Vector3(-2.5f, 0f, 2.0f));
                 mpStage = 1;
                 mpStageTime = Time.time;
                 break;
 
-            case 1: // Wait for B to walk and be visibly interpolated in Map_A.
+            case 1:
                 if (remotes.TryGetValue(mpPeerId, out var peerInA) && peerInA.TotalVisualTravel > 1.2f && Time.time - mpStageTime > 1.2f)
                 {
                     Debug.Log($"MP_TEST A_OBSERVED_B_MOVE peer={mpPeerId} travel={peerInA.TotalVisualTravel:F2}");
@@ -512,7 +664,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 2: // Wait to arrive in Map_B alone (remotes == 0), then wait for B to follow into Map_B.
+            case 2:
                 if (map != null && map.Id == "Map_B" && generation == 1)
                 {
                     if (remotes.Count == 0)
@@ -529,7 +681,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 3: // Wait for B to enter Map_B.
+            case 3:
                 if (map != null && map.Id == "Map_B" && remotes.ContainsKey(mpPeerId))
                 {
                     Debug.Log($"MP_TEST A_SEES_B_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
@@ -538,7 +690,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 4: // Return to Map_A and wait for B to return too.
+            case 4:
                 if (map != null && map.Id == "Map_A" && generation == 2 && remotes.ContainsKey(mpPeerId))
                 {
                     Debug.Log($"MP_TEST A_REUNITED_MAP_A peer={mpPeerId} remotes={remotes.Count} localSprites={CountLocalSprites()}");
@@ -546,7 +698,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 5: // Wait for B to disconnect (peer disappears).
+            case 5:
                 if (remotes.Count == 0)
                 {
                     Debug.Log($"MP_TEST A_OBSERVED_B_DISCONNECT remotes=0 totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
@@ -554,7 +706,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 6: // Wait for B to reconnect with a fresh EntityId > mpPeerId.
+            case 6:
                 var rejoined = FirstRemote();
                 if (rejoined != null && rejoined.EntityId > mpPeerId && remotes.Count == 1)
                 {
@@ -570,15 +722,15 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         switch (mpStage)
         {
-            case 0: // Wait for A in Map_A and start walking once A is visible.
+            case 0:
                 if (map == null || map.Id != "Map_A" || remotes.Count != 1) return;
                 mpPeerId = FirstRemote().EntityId;
-                Debug.Log($"MP_TEST B_SEES_A_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForEntity(localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                Debug.Log($"MP_TEST B_SEES_A_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForIdentity(localTag, localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
                 link.Walk("Map_A", generation, new Vector3(1.5f, 0f, -2.5f));
                 mpStage = 1;
                 break;
 
-            case 1: // Observe A walking in Map_A and then disappearing when A crosses to Map_B.
+            case 1:
                 if (remotes.TryGetValue(mpPeerId, out var peerA) && peerA.TotalVisualTravel > 1.2f)
                 {
                     Debug.Log($"MP_TEST B_OBSERVED_A_MOVE peer={mpPeerId} travel={peerA.TotalVisualTravel:F2}");
@@ -586,7 +738,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 2: // Wait for A to leave Map_A -> remotes == 0, then follow A into Map_B.
+            case 2:
                 if (remotes.Count == 0)
                 {
                     Debug.Log($"MP_TEST B_OBSERVED_A_LEFT_MAP_A remotes=0 totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
@@ -595,7 +747,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 3: // Arrive in Map_B and see A again.
+            case 3:
                 if (map != null && map.Id == "Map_B" && generation == 1 && remotes.ContainsKey(mpPeerId))
                 {
                     Debug.Log($"MP_TEST B_SEES_A_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
@@ -604,7 +756,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 4: // Give A a moment to see B in Map_B, then return to Map_A.
+            case 4:
                 if (Time.time - mpStageTime > 0.4f)
                 {
                     link.Walk("Map_B", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
@@ -612,7 +764,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 5: // Back in Map_A seeing A -> wait briefly then disconnect cleanly.
+            case 5:
                 if (map != null && map.Id == "Map_A" && generation == 2 && remotes.ContainsKey(mpPeerId))
                 {
                     Debug.Log($"MP_TEST B_REUNITED_MAP_A peer={mpPeerId} remotes={remotes.Count} localSprites={CountLocalSprites()}");
@@ -621,16 +773,16 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 6: // Trigger clean Disconnect.
+            case 6:
                 if (Time.time - mpStageTime > 0.5f)
                 {
-                    mpPeerId = localEntityId; // Remember B's previous EntityId to verify fresh ID on reconnect.
+                    mpPeerId = localEntityId;
                     link.Toggle();
                     mpStage = 7;
                 }
                 break;
 
-            case 7: // Wait until actually disconnected (map == null), then Reconnect.
+            case 7:
                 if (map == null && link.Status.StartsWith("Disconnected ", StringComparison.Ordinal))
                 {
                     Debug.Log("MP_TEST B_DISCONNECTED_CLEAN");
@@ -639,7 +791,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 8: // Trigger Reconnect after short pause.
+            case 8:
                 if (Time.time - mpStageTime > 0.4f)
                 {
                     link.Toggle();
@@ -647,7 +799,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 9: // Verify fresh EntityId > previous, Map_A gen 0, and peer visible.
+            case 9:
                 if (map != null && map.Id == "Map_A" && generation == 0 && localEntityId > mpPeerId && remotes.Count == 1)
                 {
                     Debug.Log($"MP PASS role=B oldEntity={mpPeerId} newEntity={localEntityId} localSprites={CountLocalSprites()} remotes={remotes.Count}");
@@ -656,13 +808,91 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 break;
 
-            case 10: // Stay online briefly so A finishes verifying B's respawn, then exit cleanly.
+            case 10:
                 if (Time.time - mpStageTime > 0.8f)
                 {
                     mpStage = 11;
                     Application.Quit();
                 }
                 break;
+        }
+    }
+
+    // Phase 006 live Unity client test runner (--auth-test).
+    private int authStage;
+    private float authStageTime;
+    private void ExerciseAuthPersistence()
+    {
+        if (authTestMode == "create_cross_logout")
+        {
+            switch (authStage)
+            {
+                case 0:
+                    if (screenState != ClientScreenState.Login) return;
+                    link.Register(authTestUser, authTestPass);
+                    authStage = 1;
+                    break;
+                case 1:
+                    if (screenState != ClientScreenState.CharacterSelect) return;
+                    link.CreateCharacter(authTestChar);
+                    authStage = 2;
+                    break;
+                case 2:
+                    if (screenState != ClientScreenState.CharacterSelect || string.IsNullOrEmpty(selectedCharacterId)) return;
+                    link.EnterWorld(selectedCharacterId);
+                    authStage = 3;
+                    break;
+                case 3:
+                    if (screenState != ClientScreenState.InWorld || map == null || map.Id != "Map_A") return;
+                    link.Walk("Map_A", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
+                    authStage = 4;
+                    break;
+                case 4:
+                    if (map == null || map.Id != "Map_B") return;
+                    link.Walk("Map_B", generation, new Vector3(1.5f, 0f, 2.0f));
+                    authStage = 5;
+                    authStageTime = Time.time;
+                    break;
+                case 5:
+                    if (!localMoving && Vector3.Distance(localServerPos, new Vector3(1.5f, 0f, 2.0f)) < 0.1f && Time.time - authStageTime > 0.3f)
+                    {
+                        Debug.Log($"AUTH_TEST SAVED map={map.Id} x={localServerPos.x:F4} z={localServerPos.z:F4} char={localCharacterId}");
+                        link.Logout();
+                        authStage = 6;
+                    }
+                    break;
+                case 6:
+                    if (screenState == ClientScreenState.Login)
+                    {
+                        Debug.Log($"AUTH_PASS mode=create_cross_logout user={authTestUser} char={authTestChar}");
+                        authStage = 7;
+                        Application.Quit();
+                    }
+                    break;
+            }
+        }
+        else if (authTestMode == "relogin_verify")
+        {
+            switch (authStage)
+            {
+                case 0:
+                    if (screenState != ClientScreenState.Login) return;
+                    link.Login(authTestUser, authTestPass);
+                    authStage = 1;
+                    break;
+                case 1:
+                    if (screenState != ClientScreenState.CharacterSelect || characters.Count == 0) return;
+                    link.EnterWorld(characters[0].CharacterId);
+                    authStage = 2;
+                    break;
+                case 2:
+                    if (screenState != ClientScreenState.InWorld || map == null) return;
+                    int palette = Traveler.PaletteForIdentity(localTag, localEntityId);
+                    Debug.Log($"AUTH_PASS mode=relogin_verify user={authTestUser} char={localTag} map={map.Id} x={localServerPos.x:F4} z={localServerPos.z:F4} palette={palette} localSprites={CountLocalSprites()}");
+                    authStage = 3;
+                    Application.Quit();
+                    break;
+            }
         }
     }
 
@@ -695,17 +925,52 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private void OnGUI()
     {
+        if (!link.LegacyAutoSync)
+        {
+            if (screenState == ClientScreenState.Disconnected)
+            {
+                lobbyUi.DrawConnecting(link.Status, link.Online, () => link.Toggle());
+                return;
+            }
+            if (screenState == ClientScreenState.Login)
+            {
+                lobbyUi.DrawLogin(
+                    link.Status,
+                    uiFeedback,
+                    (u, p) => { uiFeedback = "Signing in..."; link.Login(u, p); },
+                    (u, p) => { uiFeedback = "Registering..."; link.Register(u, p); },
+                    () => link.Toggle());
+                return;
+            }
+            if (screenState == ClientScreenState.CharacterSelect)
+            {
+                lobbyUi.DrawCharacterSelect(
+                    authAccount != null ? authAccount.Username : string.Empty,
+                    characters,
+                    maxCharacterSlots,
+                    selectedCharacterId,
+                    uiFeedback,
+                    cid => { selectedCharacterId = cid; link.SelectCharacter(cid); },
+                    cid => { uiFeedback = "Entering world..."; link.EnterWorld(cid); },
+                    name => { uiFeedback = "Creating character..."; link.CreateCharacter(name); },
+                    () => link.RequestCharList(),
+                    () => link.Logout());
+                return;
+            }
+        }
+
+        // In-World HUD (also used by legacy Phase 004/005 test mode).
         var status = link.Status;
         if (status.StartsWith("Connected ", StringComparison.Ordinal))
             status = string.IsNullOrEmpty(localTag) ? status.Substring(0, 18) : $"Connected {localTag}";
 
-        GUI.Box(new Rect(12, 12, 320, 90), "");
-        GUI.Label(new Rect(22, 16, 304, 22), $"{status}    {fps:F0} FPS");
+        GUI.Box(new Rect(12, 12, 344, 98), "");
+        GUI.Label(new Rect(22, 16, 326, 22), $"{status}    {fps:F0} FPS");
         if (map != null)
         {
             Vector3 pos = player.transform.position;
-            GUI.Label(new Rect(22, 40, 200, 22), $"{map.Id}  X {pos.x:F2}  Z {pos.z:F2}");
-            GUI.Label(new Rect(22, 60, 200, 20), $"Peers in map: {remotes.Count}");
+            GUI.Label(new Rect(22, 40, 210, 22), $"{map.Id}  X {pos.x:F2}  Z {pos.z:F2}");
+            GUI.Label(new Rect(22, 60, 210, 20), $"Peers in map: {remotes.Count}");
 
             var gate = view.WorldToScreenPoint(pad.position);
             if (gate.z > 0f)
@@ -718,8 +983,18 @@ public sealed class PrototypeWorld : MonoBehaviour
                 DrawNameplate(remote.VisualPosition, remote.Tag);
         }
 
-        if (GUI.Button(new Rect(226, 37, 98, 24), link.Online ? "Disconnect" : "Reconnect"))
-            link.Toggle();
-        GUI.Label(new Rect(22, 78, 304, 20), "Click ground / gold gate     Q / E  Orbit");
+        if (!link.LegacyAutoSync && screenState == ClientScreenState.InWorld)
+        {
+            if (GUI.Button(new Rect(240, 36, 106, 22), "Characters"))
+                link.LeaveWorld();
+            if (GUI.Button(new Rect(240, 62, 106, 22), "Logout"))
+                link.Logout();
+        }
+        else
+        {
+            if (GUI.Button(new Rect(248, 37, 98, 24), link.Online ? "Disconnect" : "Reconnect"))
+                link.Toggle();
+        }
+        GUI.Label(new Rect(22, 84, 326, 20), "Click ground / gold gate     Q / E  Orbit");
     }
 }

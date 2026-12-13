@@ -8,6 +8,8 @@ internal sealed class Player
 {
     public int EntityId { get; }
     public Guid SessionId { get; }
+    public Guid? AccountId { get; }
+    public Guid? CharacterId { get; }
     public string Tag { get; }
     public Map Map { get; private set; }
     public int Generation { get; private set; }
@@ -24,6 +26,9 @@ internal sealed class Player
     private string lastSentMapId;
     private int lastSentGeneration;
 
+    private string lastPersistedMapId;
+    private Vector2 lastPersistedPosition;
+
     static Player()
     {
         foreach (Map area in Map.All.Values)
@@ -32,25 +37,46 @@ internal sealed class Player
                 throw new InvalidOperationException($"Invalid map {area.Id}");
     }
 
-    public Player(int entityId, Guid sessionId, Action disconnectSlowPeer)
+    public Player(
+        int entityId,
+        Guid sessionId,
+        Action disconnectSlowPeer,
+        Map? initialMap = null,
+        Vector2? initialPosition = null,
+        string? customTag = null,
+        Guid? accountId = null,
+        Guid? characterId = null)
     {
         EntityId = entityId;
         SessionId = sessionId;
-        Tag = WorldProtocol.FormatTag(entityId, sessionId);
+        AccountId = accountId;
+        CharacterId = characterId;
+        Tag = string.IsNullOrEmpty(customTag) ? WorldProtocol.FormatTag(entityId, sessionId) : customTag;
         this.disconnectSlowPeer = disconnectSlowPeer;
-        Map = Map.All["Map_A"];
-        Position = Target = Map.Spawn;
+        Map = initialMap ?? Map.All["Map_A"];
+        Position = Target = initialPosition ?? Map.Spawn;
         lastSentPosition = Position;
         lastSentTarget = Target;
         lastSentMoving = false;
         lastSentMapId = Map.Id;
         lastSentGeneration = 0;
+        lastPersistedMapId = Map.Id;
+        lastPersistedPosition = Position;
         Outbound = Channel.CreateBounded<string>(new BoundedChannelOptions(512)
         {
             SingleReader = true,
             SingleWriter = false,
             FullMode = BoundedChannelFullMode.Wait
         });
+    }
+
+    public bool NeedsPersistence =>
+        CharacterId.HasValue && (Map.Id != lastPersistedMapId || Position != lastPersistedPosition);
+
+    public void MarkPersisted(string mapId, Vector2 position)
+    {
+        lastPersistedMapId = mapId;
+        lastPersistedPosition = position;
     }
 
     public bool TrySetTarget(string request)

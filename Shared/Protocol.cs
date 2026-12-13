@@ -27,6 +27,9 @@ namespace Eternal.Shared
         public const string Invalid = "ERROR INVALID", WrongVersion = "ERROR VERSION";
         public const string Oversize = "ERROR SIZE", Timeout = "ERROR TIMEOUT";
         public const string InvalidMove = "ERROR MOVE";
+        public const string AuthRequired = "ERROR AUTH";
+        public const string NotInWorld = "ERROR NOT_IN_WORLD";
+        public const string StorageError = "ERROR STORAGE";
 
         public static IPEndPoint Endpoint(string[] args)
         {

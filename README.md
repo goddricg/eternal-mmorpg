@@ -74,3 +74,26 @@ Phase 005 extends TCP v1 with opt-in `SYNC 1` replication while preserving full 
       python Tests/phase003.py
 
   `Tests/phase005.py` exercises both multi-client TCP world-state/security/lifecycle checks and two live compiled `Eternal.exe` instances (`Builds/mp-server.log`, `Builds/mp-player-A.log`, `Builds/mp-player-B.log`). Interactive multiplayer QA by SAN remains a separate manual acceptance gate.
+
+## Phase 006 — Account, Character & Persistence Foundation
+
+Phase 006 adds persistent SQLite storage (`Microsoft.Data.Sqlite`, WAL mode behind `IPersistenceStore` per [ADR 002](docs/ADR-002.md)), PBKDF2-HMAC-SHA256 salted password hashing, sliding-window login rate limiting, character ownership & duplicate-login protection, autosave/transfer/logout/shutdown flushing, and minimal Login/Character Select UI.
+
+- By default, `EternalServer.exe` enforces authentication (`ERROR AUTH` on unauthenticated world/legacy commands) and stores development data in `Builds/Data/eternal-dev.db` (ignored by Git). Legacy Phase 004/005 regression scripts pass `--allow-legacy-unauth` explicitly with isolated temp databases.
+- To test interactively with two windows side-by-side:
+
+      .\Tools\Play-Local.ps1 -Players 2
+
+  Register two mock test accounts, create villager characters, enter `Map_A`, walk/cross to `Map_B`, verify consistent per-character colors across both windows, test **Characters** / **Logout** / **Relogin**, and restart `EternalServer.exe` to confirm restored map and coordinates.
+- Maintenance CLI commands:
+
+      .\Builds\Server\EternalServer.exe --db Builds\Data\eternal-dev.db --backup Builds\Backups\dev-backup.db
+      .\Builds\Server\EternalServer.exe --db Builds\Data\eternal-dev.db --restore Builds\Backups\dev-backup.db
+
+- With the game server stopped, run the full Phase 006 QA and Phase 003–005 regression suites:
+
+      . .\Tools\Enter-Development.ps1
+      python Tests/phase006.py
+      python Tests/phase005.py
+      python Tests/phase004.py
+      python Tests/phase003.py

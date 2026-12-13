@@ -10,7 +10,19 @@ using static Eternal.Shared.Protocol;
 
 public enum NetworkEventKind
 {
+    Connected,
     Disconnected,
+    AuthOk,
+    AuthError,
+    LoggedOut,
+    CharListBegin,
+    CharListItem,
+    CharListEnd,
+    CharCreated,
+    CharSelected,
+    CharError,
+    WorldEntered,
+    WorldLeft,
     Self,
     MapChange,
     SnapBegin,
@@ -19,7 +31,9 @@ public enum NetworkEventKind
     Update,
     Despawn,
     LegacyPos,
-    MoveRejected
+    MoveRejected,
+    AuthRequired,
+    StorageError
 }
 
 public sealed class NetworkEvent
@@ -29,7 +43,12 @@ public sealed class NetworkEvent
     public MapChangeNotice MapChange { get; }
     public SnapshotHeader SnapHeader { get; }
     public DespawnNotice Despawn { get; }
-    public string RawLine { get; }
+    public AuthIdentity Auth { get; }
+    public CharacterSummary Character { get; }
+    public WorldEntryNotice WorldEntry { get; }
+    public string Code { get; }
+    public int Count { get; }
+    public int MaxSlots { get; }
 
     private NetworkEvent(
         NetworkEventKind kind,
@@ -37,17 +56,39 @@ public sealed class NetworkEvent
         MapChangeNotice mapChange = null,
         SnapshotHeader snapHeader = null,
         DespawnNotice despawn = null,
-        string rawLine = null)
+        AuthIdentity auth = null,
+        CharacterSummary character = null,
+        WorldEntryNotice worldEntry = null,
+        string code = null,
+        int count = 0,
+        int maxSlots = 0)
     {
         Kind = kind;
         Entity = entity;
         MapChange = mapChange;
         SnapHeader = snapHeader;
         Despawn = despawn;
-        RawLine = rawLine;
+        Auth = auth;
+        Character = character;
+        WorldEntry = worldEntry;
+        Code = code;
+        Count = count;
+        MaxSlots = maxSlots;
     }
 
+    public static NetworkEvent CreateConnected() => new NetworkEvent(NetworkEventKind.Connected);
     public static NetworkEvent CreateDisconnected() => new NetworkEvent(NetworkEventKind.Disconnected);
+    public static NetworkEvent CreateAuthOk(AuthIdentity auth) => new NetworkEvent(NetworkEventKind.AuthOk, auth: auth);
+    public static NetworkEvent CreateAuthError(string code) => new NetworkEvent(NetworkEventKind.AuthError, code: code);
+    public static NetworkEvent CreateLoggedOut() => new NetworkEvent(NetworkEventKind.LoggedOut);
+    public static NetworkEvent CreateCharListBegin(int count, int maxSlots) => new NetworkEvent(NetworkEventKind.CharListBegin, count: count, maxSlots: maxSlots);
+    public static NetworkEvent CreateCharListItem(CharacterSummary ch) => new NetworkEvent(NetworkEventKind.CharListItem, character: ch);
+    public static NetworkEvent CreateCharListEnd(int count) => new NetworkEvent(NetworkEventKind.CharListEnd, count: count);
+    public static NetworkEvent CreateCharCreated(CharacterSummary ch) => new NetworkEvent(NetworkEventKind.CharCreated, character: ch);
+    public static NetworkEvent CreateCharSelected(CharacterSummary ch) => new NetworkEvent(NetworkEventKind.CharSelected, character: ch);
+    public static NetworkEvent CreateCharError(string code) => new NetworkEvent(NetworkEventKind.CharError, code: code);
+    public static NetworkEvent CreateWorldEntered(WorldEntryNotice entry) => new NetworkEvent(NetworkEventKind.WorldEntered, worldEntry: entry);
+    public static NetworkEvent CreateWorldLeft() => new NetworkEvent(NetworkEventKind.WorldLeft);
     public static NetworkEvent CreateSelf(EntitySnapshot entity) => new NetworkEvent(NetworkEventKind.Self, entity: entity);
     public static NetworkEvent CreateMap(MapChangeNotice notice) => new NetworkEvent(NetworkEventKind.MapChange, mapChange: notice);
     public static NetworkEvent CreateSnapBegin(SnapshotHeader header) => new NetworkEvent(NetworkEventKind.SnapBegin, snapHeader: header);
@@ -55,19 +96,23 @@ public sealed class NetworkEvent
     public static NetworkEvent CreateSnapEnd(SnapshotHeader header) => new NetworkEvent(NetworkEventKind.SnapEnd, snapHeader: header);
     public static NetworkEvent CreateUpdate(EntitySnapshot entity) => new NetworkEvent(NetworkEventKind.Update, entity: entity);
     public static NetworkEvent CreateDespawn(DespawnNotice notice) => new NetworkEvent(NetworkEventKind.Despawn, despawn: notice);
-    public static NetworkEvent CreateLegacyPos(string line) => new NetworkEvent(NetworkEventKind.LegacyPos, rawLine: line);
+    public static NetworkEvent CreateLegacyPos(string line) => new NetworkEvent(NetworkEventKind.LegacyPos, code: line);
     public static NetworkEvent CreateMoveRejected() => new NetworkEvent(NetworkEventKind.MoveRejected);
+    public static NetworkEvent CreateAuthRequired() => new NetworkEvent(NetworkEventKind.AuthRequired);
+    public static NetworkEvent CreateStorageError() => new NetworkEvent(NetworkEventKind.StorageError);
 }
 
 public sealed class LocalConnection : MonoBehaviour
 {
     private readonly CancellationTokenSource stop = new CancellationTokenSource();
     private readonly ConcurrentQueue<NetworkEvent> inbox = new ConcurrentQueue<NetworkEvent>();
+    private readonly ConcurrentQueue<string> outboundCommands = new ConcurrentQueue<string>();
     private readonly AutoResetEvent outboundSignal = new AutoResetEvent(false);
     private volatile string status = "Starting";
     private volatile bool online = true;
     private volatile bool finished;
     private volatile string snapshot;
+    private volatile bool legacyAutoSync;
     private string pendingMove;
     private int snapshotRequested;
 
@@ -82,8 +127,31 @@ public sealed class LocalConnection : MonoBehaviour
     public string Status => status;
     public string Snapshot => snapshot;
     public bool Online => online;
+    public bool LegacyAutoSync => legacyAutoSync;
 
     public bool TryDequeueEvent(out NetworkEvent evt) => inbox.TryDequeue(out evt);
+
+    private void EnqueueCommand(string line)
+    {
+        outboundCommands.Enqueue(line);
+        outboundSignal.Set();
+    }
+
+    public void Register(string username, string password) =>
+        EnqueueCommand(AccountProtocol.FormatRegister(username, password));
+
+    public void Login(string username, string password) =>
+        EnqueueCommand(AccountProtocol.FormatLogin(username, password));
+
+    public void Logout() => EnqueueCommand(AccountProtocol.LogoutVerb);
+    public void RequestCharList() => EnqueueCommand(AccountProtocol.CharListVerb);
+    public void CreateCharacter(string name) => EnqueueCommand($"{AccountProtocol.CharCreateVerb} {name}");
+    public void SelectCharacter(string characterId) => EnqueueCommand($"{AccountProtocol.CharSelectVerb} {characterId}");
+    public void EnterWorld(string characterId = null) =>
+        EnqueueCommand(string.IsNullOrEmpty(characterId)
+            ? AccountProtocol.EnterWorldVerb
+            : $"{AccountProtocol.EnterWorldVerb} {characterId}");
+    public void LeaveWorld() => EnqueueCommand(AccountProtocol.LeaveWorldVerb);
 
     public void Walk(string map, int generation, Vector3 point)
     {
@@ -114,6 +182,9 @@ public sealed class LocalConnection : MonoBehaviour
         {
             var endpoint = Endpoint(args);
             bool sessionTest = Array.IndexOf(args, "--session-test") >= 0;
+            legacyAutoSync = Array.IndexOf(args, "--world-test") >= 0 ||
+                             Array.IndexOf(args, "--mp-test") >= 0 ||
+                             Array.IndexOf(args, "--legacy-test") >= 0;
             Task.Run(() => Run(endpoint, sessionTest));
         }
         catch (ArgumentException e) { Report(e.Message); }
@@ -123,6 +194,13 @@ public sealed class LocalConnection : MonoBehaviour
     {
         status = value;
         Debug.Log("Network " + value);
+    }
+
+    private void ClearOutboundQueues()
+    {
+        Interlocked.Exchange(ref pendingMove, null);
+        Interlocked.Exchange(ref snapshotRequested, 0);
+        while (outboundCommands.TryDequeue(out _)) { }
     }
 
     private void Run(IPEndPoint endpoint, bool sessionTest)
@@ -144,7 +222,7 @@ public sealed class LocalConnection : MonoBehaviour
                 continue;
             }
 
-            RunMultiplayerCycle(endpoint);
+            RunGameCycle(endpoint);
             stop.Token.WaitHandle.WaitOne(1000);
         }
     }
@@ -182,17 +260,18 @@ public sealed class LocalConnection : MonoBehaviour
         finally
         {
             snapshot = null;
-            Interlocked.Exchange(ref pendingMove, null);
+            ClearOutboundQueues();
         }
         return false;
     }
 
-    private void RunMultiplayerCycle(IPEndPoint endpoint)
+    private void RunGameCycle(IPEndPoint endpoint)
     {
         using var connStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         Task writerTask = null;
         try
         {
+            ClearOutboundQueues();
             Report("Connecting " + endpoint);
             using var socket = new TcpClient(endpoint.AddressFamily) { NoDelay = true };
             var connect = socket.ConnectAsync(endpoint.Address, endpoint.Port);
@@ -211,7 +290,10 @@ public sealed class LocalConnection : MonoBehaviour
                 !Guid.TryParseExact(reply.Substring(Welcome.Length), "N", out var id))
                 throw new FormatException();
             Report("Connected " + id.ToString("N"));
-            SafeSend(Sync);
+            inbox.Enqueue(NetworkEvent.CreateConnected());
+
+            if (legacyAutoSync)
+                SafeSend(Sync);
 
             writerTask = Task.Run(() =>
             {
@@ -220,6 +302,9 @@ public sealed class LocalConnection : MonoBehaviour
                 {
                     while (online && !connStop.IsCancellationRequested)
                     {
+                        while (outboundCommands.TryDequeue(out string cmd))
+                            SafeSend(cmd);
+
                         string move = Interlocked.Exchange(ref pendingMove, null);
                         if (move != null) SafeSend(move);
 
@@ -250,9 +335,55 @@ public sealed class LocalConnection : MonoBehaviour
                     break;
                 }
                 if (line == Pong) continue;
-                if (line == InvalidMove)
+                if (line == InvalidMove) { inbox.Enqueue(NetworkEvent.CreateMoveRejected()); continue; }
+                if (line == AuthRequired) { inbox.Enqueue(NetworkEvent.CreateAuthRequired()); continue; }
+                if (line == StorageError) { inbox.Enqueue(NetworkEvent.CreateStorageError()); continue; }
+                if (line == AccountProtocol.LogoutOk) { inbox.Enqueue(NetworkEvent.CreateLoggedOut()); continue; }
+                if (line == AccountProtocol.WorldLeft) { inbox.Enqueue(NetworkEvent.CreateWorldLeft()); continue; }
+
+                if (AccountProtocol.TryParseAuthOk(line, out var auth))
                 {
-                    inbox.Enqueue(NetworkEvent.CreateMoveRejected());
+                    inbox.Enqueue(NetworkEvent.CreateAuthOk(auth));
+                    continue;
+                }
+                if (AccountProtocol.TryParseError(line, AccountProtocol.AuthErrPrefix, out var authErr))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateAuthError(authErr));
+                    continue;
+                }
+                if (AccountProtocol.TryParseCharListBegin(line, out int listCount, out int maxSlots))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCharListBegin(listCount, maxSlots));
+                    continue;
+                }
+                if (AccountProtocol.TryParseCharacterSummary(line, AccountProtocol.CharItemPrefix, out var chItem))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCharListItem(chItem));
+                    continue;
+                }
+                if (AccountProtocol.TryParseCharListEnd(line, out int endCount))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCharListEnd(endCount));
+                    continue;
+                }
+                if (AccountProtocol.TryParseCharacterSummary(line, AccountProtocol.CharCreatedPrefix, out var chCreated))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCharCreated(chCreated));
+                    continue;
+                }
+                if (AccountProtocol.TryParseCharacterSummary(line, AccountProtocol.CharSelectedPrefix, out var chSelected))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCharSelected(chSelected));
+                    continue;
+                }
+                if (AccountProtocol.TryParseError(line, AccountProtocol.CharErrPrefix, out var charErr))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCharError(charErr));
+                    continue;
+                }
+                if (AccountProtocol.TryParseWorldEntered(line, out var worldEntry))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateWorldEntered(worldEntry));
                     continue;
                 }
                 if (WorldProtocol.TryParseSelf(line, out var self))
@@ -316,8 +447,7 @@ public sealed class LocalConnection : MonoBehaviour
                 catch { }
             }
             snapshot = null;
-            Interlocked.Exchange(ref pendingMove, null);
-            Interlocked.Exchange(ref snapshotRequested, 0);
+            ClearOutboundQueues();
             inbox.Enqueue(NetworkEvent.CreateDisconnected());
         }
     }

@@ -1,0 +1,548 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+
+namespace Eternal.Server.Persistence;
+
+// SQLite (WAL mode) implementation of IPersistenceStore per ADR-002.
+internal sealed class SqlitePersistenceStore : IPersistenceStore
+{
+    public const int LatestSchemaVersion = 1;
+
+    private readonly object dbLock = new();
+    private readonly string dbPath;
+    private readonly string connectionString;
+
+    public string ProviderName => "SQLite";
+    public int SchemaVersion { get; private set; }
+    public string DatabasePath => dbPath;
+
+    public SqlitePersistenceStore(string databasePath)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath))
+            throw new ArgumentException("Database path cannot be empty.", nameof(databasePath));
+        dbPath = Path.GetFullPath(databasePath);
+        connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false
+        }.ToString();
+    }
+
+    public void InitializeAndMigrate()
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                string? dir = Path.GetDirectoryName(dbPath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+
+                ExecuteNonQuery(conn, tx,
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        version INTEGER PRIMARY KEY,
+                        description TEXT NOT NULL,
+                        applied_utc TEXT NOT NULL
+                    );
+                    """);
+
+                int current = ReadCurrentVersion(conn, tx);
+                if (current > LatestSchemaVersion)
+                    throw new PersistenceException($"Database schema version {current} is newer than supported version {LatestSchemaVersion}.");
+
+                if (current < 1)
+                {
+                    ExecuteNonQuery(conn, tx,
+                        """
+                        CREATE TABLE IF NOT EXISTS accounts (
+                            account_id TEXT PRIMARY KEY,
+                            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                            password_hash TEXT NOT NULL,
+                            created_utc TEXT NOT NULL,
+                            last_login_utc TEXT NULL
+                        );
+                        CREATE TABLE IF NOT EXISTS characters (
+                            character_id TEXT PRIMARY KEY,
+                            account_id TEXT NOT NULL,
+                            name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                            created_utc TEXT NOT NULL,
+                            last_login_utc TEXT NULL,
+                            map_id TEXT NOT NULL,
+                            pos_x REAL NOT NULL,
+                            pos_z REAL NOT NULL,
+                            FOREIGN KEY (account_id) REFERENCES accounts(account_id) ON DELETE CASCADE
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_characters_account_id ON characters(account_id);
+                        """);
+
+                    using var insert = conn.CreateCommand();
+                    insert.Transaction = tx;
+                    insert.CommandText = "INSERT INTO schema_migrations (version, description, applied_utc) VALUES ($v, $d, $t);";
+                    insert.Parameters.AddWithValue("$v", 1);
+                    insert.Parameters.AddWithValue("$d", "Initial accounts and characters schema");
+                    insert.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                    insert.ExecuteNonQuery();
+                    current = 1;
+                }
+
+                tx.Commit();
+                SchemaVersion = current;
+            }
+            catch (PersistenceException) { throw; }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"Database initialization failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public AccountRecord? FindAccountByUsername(string username)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText =
+                    """
+                    SELECT account_id, username, password_hash, created_utc, last_login_utc
+                    FROM accounts
+                    WHERE username = $u COLLATE NOCASE
+                    LIMIT 1;
+                    """;
+                cmd.Parameters.AddWithValue("$u", username);
+                using var reader = cmd.ExecuteReader();
+                if (!reader.Read()) return null;
+                return ReadAccount(reader);
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"FindAccount failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public AccountRecord CreateAccount(string username, string passwordHash, DateTime utcNow)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+
+                Guid accountId = Guid.NewGuid();
+                string created = utcNow.ToString("O", CultureInfo.InvariantCulture);
+
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText =
+                    """
+                    INSERT INTO accounts (account_id, username, password_hash, created_utc, last_login_utc)
+                    VALUES ($id, $u, $h, $c, $l);
+                    """;
+                cmd.Parameters.AddWithValue("$id", accountId.ToString("N"));
+                cmd.Parameters.AddWithValue("$u", username);
+                cmd.Parameters.AddWithValue("$h", passwordHash);
+                cmd.Parameters.AddWithValue("$c", created);
+                cmd.Parameters.AddWithValue("$l", created);
+                cmd.ExecuteNonQuery();
+
+                tx.Commit();
+                return new AccountRecord(accountId, username, passwordHash, utcNow, utcNow);
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            {
+                throw new PersistenceException("Username already exists.", PersistenceConflict.DuplicateUsername, ex);
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"CreateAccount failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public void UpdateAccountLastLogin(Guid accountId, DateTime utcNow)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE accounts SET last_login_utc = $t WHERE account_id = $id;";
+                cmd.Parameters.AddWithValue("$t", utcNow.ToString("O", CultureInfo.InvariantCulture));
+                cmd.Parameters.AddWithValue("$id", accountId.ToString("N"));
+                cmd.ExecuteNonQuery();
+                tx.Commit();
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"UpdateAccountLastLogin failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public IReadOnlyList<CharacterRecord> ListCharactersByAccount(Guid accountId)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText =
+                    """
+                    SELECT character_id, account_id, name, created_utc, last_login_utc, map_id, pos_x, pos_z
+                    FROM characters
+                    WHERE account_id = $a
+                    ORDER BY created_utc ASC;
+                    """;
+                cmd.Parameters.AddWithValue("$a", accountId.ToString("N"));
+                var list = new List<CharacterRecord>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    list.Add(ReadCharacter(reader));
+                return list;
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"ListCharacters failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public CharacterRecord? FindCharacterById(Guid characterId)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText =
+                    """
+                    SELECT character_id, account_id, name, created_utc, last_login_utc, map_id, pos_x, pos_z
+                    FROM characters
+                    WHERE character_id = $id
+                    LIMIT 1;
+                    """;
+                cmd.Parameters.AddWithValue("$id", characterId.ToString("N"));
+                using var reader = cmd.ExecuteReader();
+                return reader.Read() ? ReadCharacter(reader) : null;
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"FindCharacter failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public CharacterRecord CreateCharacter(Guid accountId, string name, string mapId, float posX, float posZ, int maxSlots, DateTime utcNow)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+
+                using (var countCmd = conn.CreateCommand())
+                {
+                    countCmd.Transaction = tx;
+                    countCmd.CommandText = "SELECT COUNT(*) FROM characters WHERE account_id = $a;";
+                    countCmd.Parameters.AddWithValue("$a", accountId.ToString("N"));
+                    long existing = (long)(countCmd.ExecuteScalar() ?? 0L);
+                    if (existing >= maxSlots)
+                        throw new PersistenceException("Character slot limit reached.", PersistenceConflict.SlotLimitReached);
+                }
+
+                Guid characterId = Guid.NewGuid();
+                string created = utcNow.ToString("O", CultureInfo.InvariantCulture);
+
+                using (var insert = conn.CreateCommand())
+                {
+                    insert.Transaction = tx;
+                    insert.CommandText =
+                        """
+                        INSERT INTO characters (character_id, account_id, name, created_utc, last_login_utc, map_id, pos_x, pos_z)
+                        VALUES ($cid, $aid, $n, $c, NULL, $m, $x, $z);
+                        """;
+                    insert.Parameters.AddWithValue("$cid", characterId.ToString("N"));
+                    insert.Parameters.AddWithValue("$aid", accountId.ToString("N"));
+                    insert.Parameters.AddWithValue("$n", name);
+                    insert.Parameters.AddWithValue("$c", created);
+                    insert.Parameters.AddWithValue("$m", mapId);
+                    insert.Parameters.AddWithValue("$x", (double)posX);
+                    insert.Parameters.AddWithValue("$z", (double)posZ);
+                    insert.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                return new CharacterRecord(characterId, accountId, name, utcNow, null, mapId, posX, posZ);
+            }
+            catch (PersistenceException) { throw; }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            {
+                throw new PersistenceException("Character name already exists.", PersistenceConflict.DuplicateCharacterName, ex);
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"CreateCharacter failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public void SaveCharacterState(Guid characterId, string mapId, float posX, float posZ, DateTime? lastLoginUtc = null)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                if (lastLoginUtc.HasValue)
+                {
+                    cmd.CommandText =
+                        """
+                        UPDATE characters
+                        SET map_id = $m, pos_x = $x, pos_z = $z, last_login_utc = $l
+                        WHERE character_id = $id;
+                        """;
+                    cmd.Parameters.AddWithValue("$l", lastLoginUtc.Value.ToString("O", CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    cmd.CommandText =
+                        """
+                        UPDATE characters
+                        SET map_id = $m, pos_x = $x, pos_z = $z
+                        WHERE character_id = $id;
+                        """;
+                }
+                cmd.Parameters.AddWithValue("$m", mapId);
+                cmd.Parameters.AddWithValue("$x", (double)posX);
+                cmd.Parameters.AddWithValue("$z", (double)posZ);
+                cmd.Parameters.AddWithValue("$id", characterId.ToString("N"));
+                int rows = cmd.ExecuteNonQuery();
+                if (rows != 1)
+                    throw new PersistenceException($"Character {characterId:N} not found during save.");
+                tx.Commit();
+            }
+            catch (PersistenceException) { throw; }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"SaveCharacterState failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public int SaveCharactersBatch(IReadOnlyList<(Guid CharacterId, string MapId, float PosX, float PosZ)> updates)
+    {
+        if (updates.Count == 0) return 0;
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                int total = 0;
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE characters SET map_id = $m, pos_x = $x, pos_z = $z WHERE character_id = $id;";
+                var pMap = cmd.Parameters.Add("$m", SqliteType.Text);
+                var pX = cmd.Parameters.Add("$x", SqliteType.Real);
+                var pZ = cmd.Parameters.Add("$z", SqliteType.Real);
+                var pId = cmd.Parameters.Add("$id", SqliteType.Text);
+
+                foreach (var u in updates)
+                {
+                    pMap.Value = u.MapId;
+                    pX.Value = (double)u.PosX;
+                    pZ.Value = (double)u.PosZ;
+                    pId.Value = u.CharacterId.ToString("N");
+                    total += cmd.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                return total;
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"SaveCharactersBatch failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public void BackupTo(string destinationPath)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                string destFull = Path.GetFullPath(destinationPath);
+                string? dir = Path.GetDirectoryName(destFull);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                DeleteIfExists(destFull);
+                DeleteIfExists(destFull + "-wal");
+                DeleteIfExists(destFull + "-shm");
+
+                using var source = OpenConfiguredConnection();
+                var destCs = new SqliteConnectionStringBuilder
+                {
+                    DataSource = destFull,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false
+                }.ToString();
+
+                using (var dest = new SqliteConnection(destCs))
+                {
+                    dest.Open();
+                    source.BackupDatabase(dest);
+                    VerifyIntegrity(dest);
+                }
+            }
+            catch (PersistenceException) { throw; }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"Backup failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public void Checkpoint()
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                ExecuteNonQuery(conn, null, "PRAGMA wal_checkpoint(TRUNCATE);");
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"Checkpoint failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public static void RestoreFrom(string backupPath, string targetDbPath)
+    {
+        string srcFull = Path.GetFullPath(backupPath);
+        string dstFull = Path.GetFullPath(targetDbPath);
+        if (!File.Exists(srcFull))
+            throw new PersistenceException($"Backup file not found: {srcFull}");
+
+        try
+        {
+            // Verify backup file integrity and schema before overwriting target.
+            var checkCs = new SqliteConnectionStringBuilder
+            {
+                DataSource = srcFull,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            }.ToString();
+
+            using (var checkConn = new SqliteConnection(checkCs))
+            {
+                checkConn.Open();
+                VerifyIntegrity(checkConn);
+                int version = ReadCurrentVersion(checkConn, null);
+                if (version < 1 || version > LatestSchemaVersion)
+                    throw new PersistenceException($"Unsupported backup schema version: {version}");
+            }
+
+            string? dir = Path.GetDirectoryName(dstFull);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
+            DeleteIfExists(dstFull + "-wal");
+            DeleteIfExists(dstFull + "-shm");
+            File.Copy(srcFull, dstFull, overwrite: true);
+        }
+        catch (PersistenceException) { throw; }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            throw new PersistenceException($"Restore failed: {ex.Message}", PersistenceConflict.None, ex);
+        }
+    }
+
+    private SqliteConnection OpenConfiguredConnection()
+    {
+        var conn = new SqliteConnection(connectionString);
+        conn.Open();
+        ExecuteNonQuery(conn, null,
+            """
+            PRAGMA foreign_keys = ON;
+            PRAGMA busy_timeout = 5000;
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = FULL;
+            """);
+        return conn;
+    }
+
+    private static SqliteTransaction BeginImmediate(SqliteConnection conn) =>
+        conn.BeginTransaction(System.Data.IsolationLevel.Serializable);
+
+    private static void ExecuteNonQuery(SqliteConnection conn, SqliteTransaction? tx, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static int ReadCurrentVersion(SqliteConnection conn, SqliteTransaction? tx)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT COALESCE(MAX(version), 0) FROM schema_migrations;";
+        object? result = cmd.ExecuteScalar();
+        return result is long v ? (int)v : 0;
+    }
+
+    private static void VerifyIntegrity(SqliteConnection conn)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA integrity_check;";
+        string? result = cmd.ExecuteScalar()?.ToString();
+        if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
+            throw new PersistenceException($"SQLite integrity check failed: {result}");
+    }
+
+    private static AccountRecord ReadAccount(SqliteDataReader r) =>
+        new(
+            Guid.ParseExact(r.GetString(0), "N"),
+            r.GetString(1),
+            r.GetString(2),
+            DateTime.Parse(r.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            r.IsDBNull(4) ? null : DateTime.Parse(r.GetString(4), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+
+    private static CharacterRecord ReadCharacter(SqliteDataReader r) =>
+        new(
+            Guid.ParseExact(r.GetString(0), "N"),
+            Guid.ParseExact(r.GetString(1), "N"),
+            r.GetString(2),
+            DateTime.Parse(r.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            r.IsDBNull(4) ? null : DateTime.Parse(r.GetString(4), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            r.GetString(5),
+            (float)r.GetDouble(6),
+            (float)r.GetDouble(7));
+
+    private static void DeleteIfExists(string path)
+    {
+        if (File.Exists(path)) File.Delete(path);
+    }
+}

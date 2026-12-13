@@ -124,3 +124,36 @@ The documentation and Unity template asset notice are on the separate `phase/004
   - PR #1 (`phase/004a-github-integration`) merged into `main` at `4ca1503ba592411fec6b22ad63f046c72a10a333`, preserving `THIRD-PARTY-NOTICES.md` and Phase 004-A history.
   - Merged `origin/main` into `feature/005-multiplayer` preserving 100% of Phase 004-A, `THIRD-PARTY-NOTICES.md`, and Phase 005 records prior to PR #2 merge.
   - SAN approved Phase 006 and selected **SQLite** (WAL mode behind a provider-swappable persistence layer, per ADR-002) as the local prototype database engine.
+  - PR #2 merged into `main` at `635951e6c63e731c789cc90212a02ad9d85538f7`.
+
+## Phase 006 — Account, Character & Persistence Foundation (Automated QA PASS; SAN Manual QA & PR Review Pending), 2026-12-13
+
+- **Date / Time**: 2026-12-13 16:04 +07:00
+- **Agent**: Mimi / Antigravity
+- **Current Phase**: Phase 006 — Account, Character & Persistence Foundation
+- **Git Branch / Checkpoints**:
+  - Base approved `main`: `635951e6c63e731c789cc90212a02ad9d85538f7`
+  - Branch: `feature/006-account-character-persistence`
+  - Checkpoint 1 (`494a5574f9221cc5ea6f9f8bea3afec4d995cd13`): ADR-002 SQLite persistence architecture, DB/WAL/SHM/backup ignore rules, TCP v1 auth/character protocol (`Shared/AccountProtocol.cs`)
+  - Checkpoint 2 (`739bd241d6a127ec3c0d1302ce8d7ac4ccd7ec85`): `Microsoft.Data.Sqlite` 11.0.1 WAL `SqlitePersistenceStore` behind `IPersistenceStore`, PBKDF2-HMAC-SHA256 (`310,000` iterations, unique CSPRNG salt, constant-time verify), sliding-window login rate limiter, ownership checks, duplicate-character login lock, autosave/transfer/logout/shutdown flush, `--backup`/`--restore` maintenance commands, and auth-enforced default server mode (`--allow-legacy-unauth` strictly opt-in for legacy regression tests)
+  - Checkpoint 3 (`7702ebc1a390175939614240f029c4d23477f4e6`): Minimal Unity Login/Register & Character Select UI (`Client/Assets/AuthLobbyUI.cs` + `.meta`), full-duplex auth/lobby commands in `LocalConnection.cs` & `PrototypeWorld.cs`, persistent character-bound palette identity in `Traveler.cs` & `RemotePlayerView.cs`
+- **Actual Test Evidence**:
+  - `Tools/Publish-Server.ps1`: exit 0 (`Eternal.Shared.dll` SHA-256 `03BA26FF89346102944541C0509DEE86CE6A3E0577106525C935265508ED8C56`, `EternalServer.exe` SHA-256 `16B5D7FB0F7F8D0179BADCA1E6F75E3E19BA3E87C28CE08908D511DE338E7F70`).
+  - Unity batch build `FoundationBuild.Windows` (`Builds/phase006-build.log`): `Succeeded, errors=0, warnings=0`; `AuthLobbyUI.cs.meta` generated and tracked.
+  - `python Tests/phase006.py`: exit 0 — verified all 19 QA gates on isolated test DBs (`Builds/phase006-test/`): unauthenticated legacy/world blocking (`ERROR AUTH`), registration + PBKDF2 unique salts + `schema_migrations v1`, duplicate username rejection, wrong/right password + sliding-window rate limiting, character creation/duplicate/slot limit, cross-account ownership rejection (`CHAR_ERR UNAUTHORIZED`), separated `EntityId`/`CharacterId`/`SessionId`, authenticated multiplayer visibility, duplicate character simultaneous login protection (`CHAR_ERR IN_USE`), autosave position persistence, live online SQLite backup (`integrity_check=ok`), immediate map-transition persistence, logout/relogin position restoration, zero plaintext passwords in server logs, server restart restoration + idempotent migration, future schema fail-closed guard, backup restore rollback, hard-kill crash recovery (`integrity_check=ok`, committed transfer survived, uncommitted post-transfer walk lost within autosave window — measured honest boundary), corrupted coordinate sanitization to `Map_A (0,0)`, read-only DB write-failure isolation (`AUTH_ERR STORAGE`, zero crash), and live compiled `Eternal.exe` E2E (`unityplayer`/`UnityHero` registered, crossed to `Map_B (1.5, 2.0)`, logged out, survived server restart, restored exact state with `localSprites=1` and 0 exceptions).
+  - `python Tests/phase005.py` regression: exit 0 — all 12 checks + live Unity PIDs 4688/25380 + cross-client visual identity (`13->palette 0`, `14->palette 1`).
+  - `python Tests/phase004.py` regression: exit 0 — speed `1.0036` u / `0.200837 s`, PIDs 21512/32424 (40 transfers).
+  - `python Tests/phase003.py` regression: exit 0 — 5 rejections + PIDs 4044/18296 (4 sessions, `STOP active=0`).
+  - Secret & hygiene scan: 0 hits across all 25 modified/added files; `.git/info/exclude` intact; no DB/WAL/SHM/Build/credential files staged.
+- **Known Issues / Scope Notes**:
+  - Loopback-only (`127.0.0.1`) with mock test accounts in Phase 006; TLS 1.3 (`SslStream`) required before any non-loopback or public server exposure (recorded in `docs/ADR-002.md`).
+  - Interactive manual QA by SAN (`.\Tools\Play-Local.ps1 -Players 2`) and code review by Mew / SAN pending before merging Draft PR #3.
+- **SAN Manual QA — PASS (2026-12-13 16:49 +07:00)**:
+  - SAN interactively tested two live Windows client windows (`Eternal` PIDs 1824/37784, `EternalServer` PID 44016) and confirmed distinct per-character visual identity bound to each character across both windows and exact saved-position restoration after Logout → Relogin.
+- **Draft Pull Request #3 (Open & Verified)**:
+  - URL: <https://github.com/goddricg/eternal-mmorpg/pull/3>
+  - Title: `Phase 006: Account, Character & Persistence Foundation (Draft)`
+  - Branches: `main` (`635951e6`) ← `feature/006-account-character-persistence`
+  - Status: `open`, `draft=true`, `merged=false`
+- **Next Authorized Action**:
+  - Mew (ChatGPT / Mew Dot) reviews Draft PR #3 (<https://github.com/goddricg/eternal-mmorpg/pull/3>) and await explicit SAN approval to merge PR #3 into `main`. Do not start Phase 007 until SAN approves.
