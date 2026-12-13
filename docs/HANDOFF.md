@@ -296,3 +296,9 @@ SAN manual QA is incomplete. Two interactive clients started with Tools/Play-Loc
 SAN approved provisional 007-D rules. TestMonster_001 grants 25 EXP to the killing player, threshold 100 × current level, overflow carries up to level 99. Keep current HP/SP as maxima rise, no stat points or base stat changes. No progression code or migration yet. CombatOutcome IDs restart with the process and cannot alone deduplicate persistent rewards. Require SAN manual acceptance and explicit PR #6 merge approval before 007-D.
 
 All seven suites passed (007-C through 003). Both Unity clients observed one death and zero duplicates. Damage counts were 13 and 11. The second client entered Map_B 455 ms later with the monster already attacking. This run does not prove identical event histories.
+
+## 007-C manual QA — 2026-12-13, 22:47 ICT
+
+SAN reported 7/7 PASS for login and entry, click-to-attack, retaliation and HP updates, monster death and respawn, player death and respawn with full HP, real-time agreement across two clients, and targeting after camera rotation. This supersedes the earlier incomplete playtest. SAN did not separately specify the respawn coordinates.
+
+Mew (Codex / GPT-6.3 Astra) verified that the interactive server (PID 1492) started before the persistence fix. The patched server was covered by automated regression and VitalsOrder separately. PR #6 was open and draft at bca86f47b111da595a1642c20fce27638c579d5d on feature/007c-combat-system. Await explicit SAN merge approval before merging and beginning 007-D.
