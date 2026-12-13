@@ -366,13 +366,14 @@ namespace Eternal.Shared
         public const string PublicPrefix = "LPUBLIC";
         public const string DespawnPrefix = "LDESPAWN";
         public const string ReasonExpired = "EXPIRED";
+        public const string ReasonClaimed = "CLAIMED";
 
         private static readonly string[] ForbiddenClientVerbs =
         {
             "LSPAWN", "LPUBLIC", "LDESPAWN",
             "SPAWN_LOOT", "DESPAWN_LOOT", "ROLL_LOOT", "CREATE_LOOT",
             "CLAIM_LOOT", "TAKE_LOOT",
-            "PICKUP", "PICKUP_LOOT", "LOOT_PICKUP",
+            "PICKUP_LOOT", "LOOT_PICKUP",
             "GRANT_ITEM", "ADD_ITEM", "CREATE_ITEM", "GIVE_ITEM", "SPAWN_ITEM"
         };
 
