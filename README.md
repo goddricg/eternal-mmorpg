@@ -110,3 +110,18 @@ Phase 007-A implements server-authoritative Character Stats (`STR/AGI/VIT/INT/DE
       python Tests/phase005.py
       python Tests/phase004.py
       python Tests/phase003.py
+
+## Phase 007-B — Monster & AI Foundation
+
+Phase 007-B implements server-authoritative Monster Definitions (`TestMonster_001` — original procedural placeholder sprite, `PROVISIONAL_TEST_VALUE`), Spawn Manager (`Map_A` safe zone with 0 monsters; `Map_B` prototype test zone with 2 spawn points, `MaximumInstances = 1` each), bounded 20 Hz Finite State Machine AI (`IDLE`, `WANDER`, `RETURN`, deterministic `--monster-seed`), disjoint monster Entity IDs (`>= 100001`), typed TCP v1 monster replication (`MSPAWN`, `MUPDATE`, `MDESPAWN` reconciled atomically inside `SNAP_BEGIN..SNAP_END`), Unity `MonsterView` smooth interpolation & directional facing, and lightweight server performance telemetry (`METRICS`). No combat, damage, EXP, or loot logic is implemented in this phase.
+
+- Optional server test flags: `--monster-seed <int>` (default `202607`), `--monster-idle-ms <int>`, `--monster-respawn-ms <int>`.
+- With the game server stopped, run the full Phase 007-B and Phase 003–007-A verification suites:
+
+      . .\Tools\Enter-Development.ps1
+      python Tests/phase007b.py
+      python Tests/phase007a.py
+      python Tests/phase006.py
+      python Tests/phase005.py
+      python Tests/phase004.py
+      python Tests/phase003.py
