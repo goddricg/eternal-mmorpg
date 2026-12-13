@@ -37,3 +37,7 @@ Local Git main has no remote. Author identity was unavailable when preparing the
 SAN supplied the repository-local Git identity. Checked 84 initial paths and contents, ignore rules and the player SHA-256 against the launch record above. Both Unity credential fields flagged by the initial pattern were empty. No remote configured.
 A fresh Codex 0.177.4 app-server returned unityMCP with 48 tools including manage_scene and read_console via mcpServerStatus/list. The existing Desktop thread still has its original tool inventory. The previous live HTTP QA returned Bootstrap and zero Console errors.
 The root commit on main records this foundation. Resolve its SHA with git rev-list --max-parents=0 main. Protocol approval is required before networking implementation.
+
+## Phase 003 decision pending
+
+Phase 002 closed on main at be131fec2b9518371c4fa4c24a0ae58b88ef7854. The working tree was clean after the initial commit. See [ADR 001](ADR-001.md) for TCP, WebSocket and UDP comparison. Get-NetTCPConnection and Get-NetUDPEndpoint returned zero matches for 47777. Await SAN protocol selection before implementation.
