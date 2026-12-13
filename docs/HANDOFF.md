@@ -244,3 +244,43 @@ The documentation and Unity template asset notice are on the separate `phase/004
   - Re-verified `Tools/Publish-Server.ps1` (0 err/0 warn), `Tests/phase007b.py` PASS, `Tests/phase007a.py` PASS, `Tests/phase006.py` PASS, and `Tests/phase005.py` PASS (PIDs `9500`/`1596`).
 - **Next Authorized Action**:
   - Mew reviews Draft PR #5 (<https://github.com/goddricg/eternal-mmorpg/pull/5>; Automated QA 20/20 PASS + SAN Manual QA 5/5 PASS) and await explicit SAN approval before merging PR #5 into `main`. Stop at Phase 007-B; do NOT start Phase 007-C (Combat System) until SAN grants explicit approval.
+
+## Phase 007-B final acceptance — PASS, 2026-12-13
+
+- **Date / Time**: 2026-12-13 18:49 +07:00
+- **Agent**: Mimi / Antigravity (`Gemini Neon`)
+- **Closure & Merge Confirmation**: Fixed all 5 Mew review findings (`0aec23a337b4110cb85f5afbda67936174679a74`), SAN explicitly approved Merge PR #5 and Phase 007-C provisional combat test values, and PR #5 merged cleanly into `main` at `bd2db03a5e605a61f03609fb1491c0381b2e2c96` (recorded in Google Drive `Development Log` Revision 26).
+
+## Phase 007-C — Server-Authoritative Combat System (Automated QA PASS 26/26; SAN Manual QA & PR Review Pending), 2026-12-13
+
+- **Date / Time**: 2026-12-13 19:01 +07:00
+- **Agent**: Mimi / Antigravity (`Gemini Neon`)
+- **Current Phase**: Phase 007-C — Server-Authoritative Combat System
+- **Git Branch**: `feature/007c-combat-system` (branched from approved `main` `bd2db03a5e605a61f03609fb1491c0381b2e2c96`)
+- **Combat Architecture (`docs/ADR-001.md`, `docs/ADR-003.md`)**:
+  - **Shared Contracts (`Shared/Combat.cs`, `Shared/Map.cs`, `Shared/Monsters.cs`)**: Pure `.NET Standard 2.1` (zero Unity API) `CombatConstants`, `CombatCalculator`, typed TCP v1 combat verbs (`ATTACK`, `CANCEL_ATTACK`, `RESPAWN`) and server events (`CTARGET`, `CDMG`, `CDEATH` with unique `<outcomeId>` for future EXP/Loot, `CHP`, `PRESPAWN`, `COMBAT_ERR`), explicit `Map.IsSafeZone` (`Map_A` safe, `Map_B` combat), and configuration-driven `MonsterBehaviorType.PassiveRetaliatory` + `CHASE`/`ATTACK`/`DEAD` AI states.
+  - **Server Authority (`Server/Combat/ICombatActor.cs`, `Server/Combat/CombatEngine.cs`, `Server/Player.cs`, `Server/Monsters/*`, `Server/WorldState.cs`, `Server/Program.cs`)**: Unified `ICombatActor` with atomic single-death `TryApplyDamage` inside `WorldState`'s single lock (eliminating duplicate damage and duplicate death events under simultaneous 2-client kills); 12-point attack validation (auth, ownership, alive, target exists/alive, same map, entity ID & `SpawnGeneration`, melee range + auto-approach, cooldown/spam guard, safe zone, non-PvP, finite coords); retaliatory monster chase/attack/combat-leash return preserving Mew's tangent gate-detour & per-tick budget invariant; client combat spoof commands (`DAMAGE`, `CDMG`, `CDEATH`, `KILL_MONSTER`, `HEAL`, `FORCE_RESPAWN`, etc.) rejected with `ERROR AUTH` / `ERROR UNAUTHORIZED` (`AUTHZ_DENY combat_cmd`).
+  - **Atomic Persistence (`Server/Persistence/*`, Schema v2 — no migration needed)**: `SaveCharacterStateAndVitals` & `SaveCharactersAndVitalsBatch` commit `characters` (`map_id, pos_x, pos_z`) and `character_stats` (`current_hp, current_sp`) in a single `BEGIN IMMEDIATE` transaction on death, combat logout, disconnect, autosave, shutdown, and respawn. Dead players (`HP = 0`) remain `DEAD` across logout/reconnect/server restart; `RESPAWN` commits DB state before mutating live world state (returning `ERROR STORAGE` and preserving `DEAD` on write failure).
+  - **Unity Combat Presentation (`Client/Assets/LocalConnection.cs`, `MonsterView.cs`, `RemotePlayerView.cs`, `PrototypeWorld.cs`)**: Click-to-target monster picking (ground click cancels target & walks), crimson target selection ring, overhead monster HP bars, floating damage numbers (`-13` / `-3`), server-driven hit flash & attack pulse, `[DEAD]` tint & temporary `"YOU DIED"` Respawn modal, monotonic event-ID duplicate filter, preserving 180° Q/E orbit.
+- **Provisional Combat Rules (`PROVISIONAL_TEST_VALUE`, NOT locked final balance)**:
+  - Damage formula: `max(1, Attacker.ATK - Target.DEF)` → Starter Villager (`ATK 17, DEF 9, HP 150, SP 60`) vs `TestMonster_001` (`ATK 12, DEF 4, HP 120`) deals `13` (Player→Monster) and `3` (Monster→Player); `ATK <= DEF` deals `1`.
+  - Melee Attack Range `1.8 u` (approach stop `1.4 u`), Attack Interval `1.0 s`, `PassiveRetaliatory` behavior with `CombatLeashRadius = 5.5 u`, deterministic first-locked target policy, Respawn at `Map_A (0, 0)` with `100%` HP/SP and zero EXP/item penalty (D6).
+- **Changed Files**:
+  - `Shared/Map.cs`, `Shared/Monsters.cs`, `Shared/Combat.cs`
+  - `Server/Combat/ICombatActor.cs`, `Server/Combat/CombatEngine.cs`, `Server/ServerMetrics.cs`, `Server/Player.cs`, `Server/Monsters/MonsterInstance.cs`, `Server/Monsters/MonsterManager.cs`, `Server/Persistence/Models.cs`, `Server/Persistence/IPersistenceStore.cs`, `Server/Persistence/SqlitePersistenceStore.cs`, `Server/WorldState.cs`, `Server/Program.cs`
+  - `Client/Assets/LocalConnection.cs`, `Client/Assets/MonsterView.cs`, `Client/Assets/RemotePlayerView.cs`, `Client/Assets/PrototypeWorld.cs`
+  - `Tests/phase007c.py`, `docs/ADR-001.md`, `docs/ADR-003.md`, `README.md`, `docs/HANDOFF.md`
+- **Actual Test Evidence**:
+  - `Tools/Publish-Server.ps1`: exit 0, **0 errors / 0 warnings** (`Eternal.Shared.dll` SHA-256 `2AC8994B1F6E8953011E171A14D81FF6C118675D4A6EEB03A9D3A426724EEE1C`, `EternalServer.exe` SHA-256 `7CC2BE29E3A2634CD0ECF6F851FC647375F86BBAC3B2CD92DC8E9EB6DF21CB55`).
+  - Unity `6000.7.0f1` `FoundationBuild.Windows` (`Builds/phase007c-build.log`): `UNITY_BUILD_EXIT=0`, **0 CS errors / 0 CS warnings**.
+  - `python Tests/phase007c.py`: exit 0 — verified all 25 automated combat/persistence/security/Unity checks: valid attack, exact damage `13`/`3`, minimum damage `1` (`ATK 12 vs DEF 54`), out-of-range auto-approach (`<= 1.8u`), `1.04 s` cooldown & 10x spam resistance, unauthorized combat spoof rejection (`ERROR AUTH`/`ERROR UNAUTHORIZED`), safe-zone (`Map_A`) & cross-map isolation, PvP rejection (`COMBAT_ERR PVP_DISABLED`), passive→retaliatory aggro, chase & combat leash return, `CANCEL_ATTACK` & `MOVE` target cancellation, stale generation & dead-target rejection, simultaneous 2-client kill emitting strictly 1 `CDEATH` (`outcome=1`) & 0 post-death damage, clean monster respawn (`#100003`, `gen 2`, `HP 120`, count=2), player death (`HP=0`, dead move/attack blocked), abrupt combat disconnect persisting `HP=147/150` & clearing aggro, dead persistence across logout & server restart, read-only DB write failure safely preserving `DEAD` + `ERROR STORAGE`, atomic `Map_A (0,0)` respawn (`150/150 HP, 60/60 SP`, duplicate respawn blocked), and live 2-client Unity E2E (`ucom_a` & `ucom_b` identical `dmgEvents=13 deathEvents=1 dupEvents=0`, 180° orbit intact, 0 exceptions).
+  - Full Regression Suite (#26): `Tests/phase007b.py` PASS (19/19 + gate-avoiding RETURN 79 frames `max_step=0.1413u` + Unity 2-client), `Tests/phase007a.py` PASS (12/12 + Unity), `Tests/phase006.py` PASS (19/19 + Unity), `Tests/phase005.py` PASS (12/12 + PIDs `7956`/`48176`), `Tests/phase004.py` PASS (`1.0027 u / 0.200626 s`, 40 transfers), `Tests/phase003.py` PASS (5 rejections + 4 sessions, `STOP active=0`).
+  - Secret & Hygiene Scan: `SECRET_HITS=0`; `.git/info/exclude` intact; zero DB/WAL/SHM/Build/credential files staged.
+- **Performance Baseline Comparison (Small-Scale 2-Player / 2-Monster Prototype — NOT a High-Load Claim)**:
+  - **Phase 007-B Baseline (Idle/Wander, 2P/2M)**: `ticks=260`, `tick_avg_ms=0.2293 ms`, `tick_max_ms=8.1700 ms`, `cpu_pct=0.36%`, `net_msgs=846` (`monster_msgs=583`), `max_queue_depth=8/512`, `slow_drops=0`.
+  - **Phase 007-C Combat Active (2P/2M simultaneous kill burst)**: `ticks=90`, `tick_avg_ms=0.6650 ms`, `tick_max_ms=23.3634 ms` (cold startup/transfer spike over short 90-tick window), `cpu_ms=453.12 ms` (`cpu_pct=0.83%`), `net_msgs=330` (`monster_msgs=169`), `max_queue_depth=10/512`, `slow_drops=0`, `combat_events=13`, `combat_eps=2.87`, `attack_avg_ms=0.0900 ms`, `attack_max_ms=0.4009 ms`, `gc_alloc_kb=554.6 KB`.
+- **Known Issues / Scope Notes**:
+  - EXP rewards, level-up, loot drops, inventory, skills, PvP, party, and production animations are intentionally excluded from Phase 007-C.
+  - Interactive 2-window combat Manual QA by SAN (`.\Tools\Play-Local.ps1 -Players 2`) and code review of Draft PR #6 by Mew / SAN are pending before merge.
+- **Next Authorized Action**:
+  - SAN tests live 2-client combat (`.\Tools\Play-Local.ps1 -Players 2`), Mew reviews Draft PR #6 (`feature/007c-combat-system`), and await explicit SAN approval before merging PR #6 into `main` or starting Phase 007-D (EXP & Level Progression).

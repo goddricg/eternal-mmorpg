@@ -25,8 +25,9 @@ public sealed class PrototypeWorld : MonoBehaviour
     private SpriteRenderer player;
     private Sprite[] frontPalettes, backPalettes;
     private Sprite[] monsterFrontPalettes, monsterBackPalettes;
-    private Transform floor, pad, marker, shadow, localRing;
+    private Transform floor, pad, marker, shadow, localRing, targetRing;
     private Material turf, rim, shadowMat;
+    private Texture2D barPixel;
     private Map map;
     private int generation = -1;
     private int localEntityId;
@@ -59,6 +60,30 @@ public sealed class PrototypeWorld : MonoBehaviour
     private string authTestChar = string.Empty;
     private string authTestMode = string.Empty;
     private bool monsterTesting;
+    private bool combatTesting;
+
+    // Phase 007-C combat visual & state tracking
+    private bool localDead;
+    private int localTargetMonsterId;
+    private int localTargetMonsterGen;
+    private float localHitFlash;
+    private float localAttackPulse;
+    private string combatStatusBanner = string.Empty;
+    private float combatBannerTimer;
+    private readonly HashSet<long> seenCombatEvents = new HashSet<long>();
+    private readonly List<FloatingDamageText> floatingTexts = new List<FloatingDamageText>();
+    private int observedDamageEvents;
+    private int observedDeathEvents;
+    private int observedDuplicateEvents;
+
+    private struct FloatingDamageText
+    {
+        public Vector3 WorldPos;
+        public string Text;
+        public Color Color;
+        public float Age;
+        public float Lifetime;
+    }
 
     private readonly Dictionary<int, RemotePlayerView> remotes = new Dictionary<int, RemotePlayerView>();
     private readonly Dictionary<int, MonsterView> monsters = new Dictionary<int, MonsterView>();
@@ -127,8 +152,14 @@ public sealed class PrototypeWorld : MonoBehaviour
 
         shadow = Shape(PrimitiveType.Cylinder, new Vector3(.8f, .012f, .55f), shadowMat);
         localRing = Shape(PrimitiveType.Cylinder, new Vector3(1.02f, .006f, .76f), Paint("FFF3B0"));
+        targetRing = Shape(PrimitiveType.Cylinder, new Vector3(1.12f, .008f, .86f), Paint("FF4B4B"));
+        targetRing.gameObject.SetActive(false);
         marker = Shape(PrimitiveType.Cylinder, new Vector3(.35f, .018f, .35f), Paint("FFF8C3"));
         marker.gameObject.SetActive(false);
+
+        barPixel = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+        barPixel.SetPixel(0, 0, Color.white);
+        barPixel.Apply();
 
         frontPalettes = new Sprite[Traveler.PaletteCount];
         backPalettes = new Sprite[Traveler.PaletteCount];
@@ -155,6 +186,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         mpRole = ArgValue(args, "--mp-role");
         authTesting = Array.IndexOf(args, "--auth-test") >= 0;
         monsterTesting = Array.IndexOf(args, "--monster-test") >= 0;
+        combatTesting = Array.IndexOf(args, "--combat-test") >= 0;
         authTestUser = ArgValue(args, "--auth-user");
         authTestPass = ArgValue(args, "--auth-pass");
         authTestChar = ArgValue(args, "--auth-char");
@@ -174,6 +206,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         player.enabled = value;
         foreach (var item in new[] { floor, pad, shadow, localRing }) item.gameObject.SetActive(value);
         marker.gameObject.SetActive(false);
+        targetRing.gameObject.SetActive(false);
     }
 
     private void ClearRemotes()
@@ -191,17 +224,26 @@ public sealed class PrototypeWorld : MonoBehaviour
             monster.Dispose();
         monsters.Clear();
         stagedMonsters.Clear();
+        localTargetMonsterId = 0;
+        localTargetMonsterGen = 0;
+        if (targetRing != null) targetRing.gameObject.SetActive(false);
     }
 
     private void ExitWorldVisuals()
     {
         ClearRemotes();
         ClearMonsters();
+        floatingTexts.Clear();
+        seenCombatEvents.Clear();
         map = null;
         generation = -1;
         localEntityId = 0;
         localTag = string.Empty;
         localStats = null;
+        localDead = false;
+        localHitFlash = 0f;
+        localAttackPulse = 0f;
+        combatStatusBanner = string.Empty;
         SetVisible(false);
     }
 
@@ -340,6 +382,7 @@ public sealed class PrototypeWorld : MonoBehaviour
 
                 case NetworkEventKind.CharacterStats:
                     localStats = evt.Stats;
+                    localDead = localStats.CurrentHp <= 0;
                     Debug.Log($"STATS_SYNC char={localStats.CharacterId} class={localStats.ClassId} lv={localStats.Level} hp={localStats.CurrentHp}/{localStats.MaxHp} sp={localStats.CurrentSp}/{localStats.MaxSp} str={localStats.Base.Str} agi={localStats.Base.Agi} vit={localStats.Base.Vit} int={localStats.Base.Int} dex={localStats.Base.Dex} luk={localStats.Base.Luk} atk={localStats.Derived.Attack} def={localStats.Derived.Defense}");
                     break;
 
@@ -394,6 +437,32 @@ public sealed class PrototypeWorld : MonoBehaviour
 
                 case NetworkEventKind.MonsterDespawn:
                     HandleMonsterDespawn(evt.MonsterDespawn);
+                    break;
+
+                case NetworkEventKind.CombatTarget:
+                    HandleCombatTarget(evt.CombatTarget);
+                    break;
+
+                case NetworkEventKind.CombatDamage:
+                    HandleCombatDamage(evt.CombatDamage);
+                    break;
+
+                case NetworkEventKind.CombatDeath:
+                    HandleCombatDeath(evt.CombatDeath);
+                    break;
+
+                case NetworkEventKind.CombatHp:
+                    HandleCombatHp(evt.CombatHp);
+                    break;
+
+                case NetworkEventKind.PlayerRespawn:
+                    HandlePlayerRespawn(evt.PlayerRespawn);
+                    break;
+
+                case NetworkEventKind.CombatError:
+                    combatStatusBanner = $"Combat: {evt.Code}";
+                    combatBannerTimer = 2.0f;
+                    Debug.Log($"COMBAT_ERR_CLIENT {evt.Code}");
                     break;
 
                 case NetworkEventKind.LegacyPos:
@@ -619,8 +688,174 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             viewItem.Dispose();
             monsters.Remove(notice.EntityId);
+            if (localTargetMonsterId == notice.EntityId)
+            {
+                localTargetMonsterId = 0;
+                localTargetMonsterGen = 0;
+                targetRing.gameObject.SetActive(false);
+            }
             Debug.Log($"MONSTER_DESPAWN id={notice.EntityId} map={notice.MapId} reason={notice.Reason} gen={notice.SpawnGeneration} monsters={monsters.Count}");
         }
+    }
+
+    private void SpawnFloatingText(Vector3 worldPos, string text, Color color)
+    {
+        floatingTexts.Add(new FloatingDamageText
+        {
+            WorldPos = worldPos + Vector3.up * 1.45f,
+            Text = text,
+            Color = color,
+            Age = 0f,
+            Lifetime = 0.95f
+        });
+    }
+
+    private void HandleCombatTarget(CombatTargetNotice notice)
+    {
+        if (map == null || notice.MapId != map.Id) return;
+        if (notice.AttackerEntityId == localEntityId)
+        {
+            localTargetMonsterId = notice.TargetEntityId;
+            localTargetMonsterGen = notice.TargetGeneration;
+            if (localTargetMonsterId == 0)
+                targetRing.gameObject.SetActive(false);
+        }
+    }
+
+    private void HandleCombatDamage(CombatDamageNotice notice)
+    {
+        if (map == null || notice.MapId != map.Id) return;
+        if (!seenCombatEvents.Add(notice.EventId))
+        {
+            observedDuplicateEvents++;
+            return;
+        }
+        observedDamageEvents++;
+
+        // Attacker visual pulse
+        if (notice.AttackerEntityId == localEntityId)
+            localAttackPulse = 0.14f;
+        else if (remotes.TryGetValue(notice.AttackerEntityId, out var remoteAttacker))
+            remoteAttacker.TriggerAttackVisual();
+        else if (monsters.TryGetValue(notice.AttackerEntityId, out var monsterAttacker))
+            monsterAttacker.TriggerAttackVisual();
+
+        // Target HP & hit feedback
+        if (notice.TargetEntityId == localEntityId)
+        {
+            localHitFlash = 0.18f;
+            localDead = notice.TargetHp <= 0;
+            if (localStats != null)
+            {
+                localStats = new CharacterStatsSnapshot(
+                    localStats.CharacterId, localStats.ClassId, localStats.Level,
+                    notice.TargetHp, localStats.CurrentSp, localStats.Base, localStats.Derived);
+            }
+            SpawnFloatingText(player.transform.position, $"-{notice.Damage}", new Color(1f, 0.3f, 0.3f));
+        }
+        else if (monsters.TryGetValue(notice.TargetEntityId, out var mon))
+        {
+            if (mon.SpawnGeneration == notice.TargetGeneration)
+            {
+                mon.ApplyAuthoritativeDamage(notice.TargetHp, notice.TargetMaxHp, notice.Tick);
+                SpawnFloatingText(mon.VisualPosition, $"-{notice.Damage}", new Color(1f, 0.88f, 0.28f));
+            }
+        }
+        else if (remotes.TryGetValue(notice.TargetEntityId, out var rem))
+        {
+            rem.ApplyHpState(notice.TargetHp, notice.TargetMaxHp, notice.TargetHp <= 0);
+            rem.TriggerHitFlash();
+            SpawnFloatingText(rem.VisualPosition, $"-{notice.Damage}", new Color(1f, 0.45f, 0.35f));
+        }
+
+        Debug.Log($"COMBAT_DMG evt={notice.EventId} atk={notice.AttackerEntityId} tgt={notice.TargetEntityId} dmg={notice.Damage} hp={notice.TargetHp}/{notice.TargetMaxHp}");
+    }
+
+    private void HandleCombatDeath(CombatDeathNotice notice)
+    {
+        if (map == null || notice.MapId != map.Id) return;
+        if (!seenCombatEvents.Add(notice.EventId))
+        {
+            observedDuplicateEvents++;
+            return;
+        }
+        observedDeathEvents++;
+
+        if (notice.EntityId == localEntityId)
+        {
+            localDead = true;
+            localTargetMonsterId = 0;
+            localTargetMonsterGen = 0;
+            targetRing.gameObject.SetActive(false);
+            marker.gameObject.SetActive(false);
+            SpawnFloatingText(player.transform.position, "DEAD", new Color(1f, 0.2f, 0.2f));
+        }
+        else if (monsters.TryGetValue(notice.EntityId, out var mon) && mon.SpawnGeneration == notice.EntityGeneration)
+        {
+            mon.MarkDead();
+            SpawnFloatingText(mon.VisualPosition, "DEFEATED!", new Color(1f, 0.92f, 0.4f));
+            if (localTargetMonsterId == notice.EntityId)
+            {
+                localTargetMonsterId = 0;
+                localTargetMonsterGen = 0;
+                targetRing.gameObject.SetActive(false);
+            }
+        }
+        else if (remotes.TryGetValue(notice.EntityId, out var rem))
+        {
+            rem.ApplyHpState(0, Math.Max(1, rem.MaxHp), true);
+            SpawnFloatingText(rem.VisualPosition, "DEAD", new Color(1f, 0.3f, 0.3f));
+        }
+
+        Debug.Log($"COMBAT_DEATH evt={notice.EventId} outcome={notice.OutcomeId} dead={notice.EntityId} killer={notice.KillerEntityId}");
+    }
+
+    private void HandleCombatHp(CombatHpNotice notice)
+    {
+        if (map != null && notice.MapId != map.Id) return;
+        if (notice.EntityId == localEntityId)
+        {
+            localDead = notice.IsDead;
+            if (localStats != null)
+            {
+                localStats = new CharacterStatsSnapshot(
+                    localStats.CharacterId, localStats.ClassId, localStats.Level,
+                    notice.CurrentHp, localStats.CurrentSp, localStats.Base, localStats.Derived);
+            }
+        }
+        else if (remotes.TryGetValue(notice.EntityId, out var rem))
+        {
+            rem.ApplyHpState(notice.CurrentHp, notice.MaxHp, notice.IsDead);
+        }
+    }
+
+    private void HandlePlayerRespawn(PlayerRespawnNotice notice)
+    {
+        if (notice.EntityId == localEntityId)
+        {
+            localDead = false;
+            localTargetMonsterId = 0;
+            localTargetMonsterGen = 0;
+            targetRing.gameObject.SetActive(false);
+            combatStatusBanner = "Respawned at Map_A (Safe Point)";
+            combatBannerTimer = 2.5f;
+            Debug.Log($"COMBAT_RESPAWN evt={notice.EventId} map={notice.MapId} hp={notice.CurrentHp}/{notice.MaxHp}");
+        }
+    }
+
+    private bool TryPickMonster(Vector2 screenPos, out MonsterView picked)
+    {
+        picked = null;
+        float bestDist = float.MaxValue;
+        foreach (var m in monsters.Values)
+        {
+            if (m.TryGetClickDistance(view, screenPos, out float d) && d < bestDist)
+            {
+                bestDist = d;
+                picked = m;
+            }
+        }
+        return picked != null;
     }
 
     private void StepLocalVisual(float dt)
@@ -650,6 +885,16 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
 
         player.transform.position = next;
+        localHitFlash = Mathf.Max(0f, localHitFlash - dt);
+        localAttackPulse = Mathf.Max(0f, localAttackPulse - dt);
+        player.transform.localScale = localAttackPulse > 0f ? Vector3.one * 1.1f : Vector3.one;
+        if (localDead)
+            player.color = new Color(0.45f, 0.45f, 0.48f, 0.72f);
+        else if (localHitFlash > 0f)
+            player.color = Color.Lerp(Color.white, new Color(1f, 0.35f, 0.35f, 1f), localHitFlash / 0.18f);
+        else
+            player.color = Color.white;
+
         shadow.position = next;
         localRing.position = next;
         if (Vector3.Distance(next, marker.position) < .15f)
@@ -718,6 +963,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (mpTesting) ExerciseMultiplayer();
             if (authTesting) ExerciseAuthPersistence();
             if (monsterTesting) ExerciseMonsterTest();
+            if (combatTesting) ExerciseCombatTest();
             return;
         }
 
@@ -733,19 +979,62 @@ public sealed class PrototypeWorld : MonoBehaviour
         foreach (var monster in monsters.Values)
             monster.TickVisual(Time.deltaTime, view, monsterFrontPalettes[monster.PaletteIndex], monsterBackPalettes[monster.PaletteIndex]);
 
+        if (localTargetMonsterId > 0 && monsters.TryGetValue(localTargetMonsterId, out var trackedTarget) && !trackedTarget.IsDead)
+        {
+            targetRing.position = new Vector3(trackedTarget.VisualPosition.x, 0.01f, trackedTarget.VisualPosition.z);
+            targetRing.gameObject.SetActive(true);
+        }
+        else
+        {
+            targetRing.gameObject.SetActive(false);
+        }
+
+        for (int i = floatingTexts.Count - 1; i >= 0; i--)
+        {
+            var ft = floatingTexts[i];
+            ft.Age += Time.deltaTime;
+            if (ft.Age >= ft.Lifetime) floatingTexts.RemoveAt(i);
+            else floatingTexts[i] = ft;
+        }
+        if (combatBannerTimer > 0f)
+        {
+            combatBannerTimer = Mathf.Max(0f, combatBannerTimer - Time.deltaTime);
+            if (combatBannerTimer <= 0f) combatStatusBanner = string.Empty;
+        }
+
         var mouse = Mouse.current;
-        if (mouse != null && mouse.leftButton.wasPressedThisFrame)
+        if (mouse != null && mouse.leftButton.wasPressedThisFrame && !localDead)
         {
             Vector2 screen = mouse.position.ReadValue();
             bool inHud = screen.x <= 360 && screen.y >= Screen.height - 114;
             bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 234;
-            if (!inHud && !inStats) SelectGround(screen);
+            if (!inHud && !inStats)
+            {
+                if (TryPickMonster(screen, out var clickedMonster))
+                {
+                    localTargetMonsterId = clickedMonster.EntityId;
+                    localTargetMonsterGen = clickedMonster.SpawnGeneration;
+                    marker.gameObject.SetActive(false);
+                    link.Attack(clickedMonster.EntityId, clickedMonster.SpawnGeneration);
+                }
+                else
+                {
+                    if (localTargetMonsterId > 0)
+                    {
+                        localTargetMonsterId = 0;
+                        localTargetMonsterGen = 0;
+                        targetRing.gameObject.SetActive(false);
+                    }
+                    SelectGround(screen);
+                }
+            }
         }
 
         if (worldTesting) Exercise();
         if (mpTesting) ExerciseMultiplayer();
         if (authTesting) ExerciseAuthPersistence();
         if (monsterTesting) ExerciseMonsterTest();
+        if (combatTesting) ExerciseCombatTest();
     }
 
     // Phase 004 regression runner (--world-test).
@@ -1130,6 +1419,71 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 
+    // Phase 007-C live 2-client Unity combat verification (--combat-test).
+    private int combatStage;
+    private int combatTargetId;
+    private int combatTargetGen;
+    private void ExerciseCombatTest()
+    {
+        switch (combatStage)
+        {
+            case 0:
+                if (screenState != ClientScreenState.Login) return;
+                link.Register(authTestUser, authTestPass);
+                combatStage = 1;
+                break;
+
+            case 1:
+                if (screenState != ClientScreenState.CharacterSelect) return;
+                link.CreateCharacter(authTestChar);
+                combatStage = 2;
+                break;
+
+            case 2:
+                if (screenState != ClientScreenState.CharacterSelect || string.IsNullOrEmpty(selectedCharacterId)) return;
+                link.EnterWorld(selectedCharacterId);
+                combatStage = 3;
+                break;
+
+            case 3:
+                if (screenState != ClientScreenState.InWorld || map == null || map.Id != "Map_A") return;
+                link.Walk("Map_A", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
+                combatStage = 4;
+                break;
+
+            case 4:
+                if (map == null || map.Id != "Map_B" || monsters.Count < 1) return;
+                var ids = new List<int>(monsters.Keys);
+                ids.Sort();
+                var targetMon = monsters[ids[0]];
+                combatTargetId = targetMon.EntityId;
+                combatTargetGen = targetMon.SpawnGeneration;
+                // Verify 180-deg camera orbit remains intact right before engaging combat.
+                Vector3 before = player.transform.position;
+                Orbit(-90);
+                Vector3 vStart = view.transform.position - before;
+                Orbit(90);
+                Vector3 vEnd = view.transform.position - before;
+                vStart.y = vEnd.y = 0;
+                if (Vector3.Angle(vStart, vEnd) < 179.9f)
+                    throw new InvalidOperationException("Camera orbit failed in combat test.");
+                Orbit(0);
+                link.Attack(combatTargetId, combatTargetGen);
+                Debug.Log($"COMBAT_TEST ENGAGED user={authTestUser} target={combatTargetId} gen={combatTargetGen}");
+                combatStage = 5;
+                break;
+
+            case 5:
+                if (observedDeathEvents >= 1 && observedDamageEvents >= 2)
+                {
+                    Debug.Log($"COMBAT_TEST PASS user={authTestUser} target={combatTargetId} dmgEvents={observedDamageEvents} deathEvents={observedDeathEvents} dupEvents={observedDuplicateEvents} localHp={(localStats != null ? localStats.CurrentHp : -1)}");
+                    combatStage = 6;
+                    Application.Quit();
+                }
+                break;
+        }
+    }
+
     private System.Collections.IEnumerator Capture(int step)
     {
         var target = RenderTexture.GetTemporary(Screen.width, Screen.height, 24);
@@ -1155,6 +1509,52 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (screen.z <= 0f) return;
         float width = Mathf.Max(74f, text.Length * 8.2f + 14f);
         GUI.Box(new Rect(screen.x - width * 0.5f, Screen.height - screen.y - 22f, width, 22f), text);
+    }
+
+    private void DrawMonsterHpBar(Vector3 worldPos, int currentHp, int maxHp)
+    {
+        if (barPixel == null || maxHp <= 0) return;
+        var screen = view.WorldToScreenPoint(worldPos + Vector3.up * 1.48f);
+        if (screen.z <= 0f) return;
+        float width = 76f;
+        float height = 8f;
+        float x = screen.x - width * 0.5f;
+        float y = Screen.height - screen.y - 6f;
+        float ratio = Mathf.Clamp01((float)currentHp / maxHp);
+
+        Color prev = GUI.color;
+        GUI.color = new Color(0.12f, 0.12f, 0.16f, 0.88f);
+        GUI.DrawTexture(new Rect(x - 1f, y - 1f, width + 2f, height + 2f), barPixel);
+        GUI.color = ratio > 0.5f
+            ? new Color(0.28f, 0.86f, 0.42f, 1f)
+            : (ratio > 0.25f ? new Color(0.95f, 0.78f, 0.22f, 1f) : new Color(0.92f, 0.26f, 0.24f, 1f));
+        GUI.DrawTexture(new Rect(x, y, width * ratio, height), barPixel);
+        GUI.color = prev;
+    }
+
+    private void DrawFloatingTexts()
+    {
+        if (floatingTexts.Count == 0) return;
+        var prevColor = GUI.contentColor;
+        var style = new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            fontStyle = FontStyle.Bold,
+            fontSize = 16
+        };
+        for (int i = 0; i < floatingTexts.Count; i++)
+        {
+            var ft = floatingTexts[i];
+            float progress = Mathf.Clamp01(ft.Age / ft.Lifetime);
+            Vector3 world = ft.WorldPos + Vector3.up * (progress * 1.15f);
+            Vector3 screen = view.WorldToScreenPoint(world);
+            if (screen.z <= 0f) continue;
+            var c = ft.Color;
+            c.a = 1f - progress * 0.85f;
+            GUI.contentColor = c;
+            GUI.Label(new Rect(screen.x - 50f, Screen.height - screen.y - 16f, 100f, 26f), ft.Text, style);
+        }
+        GUI.contentColor = prevColor;
     }
 
     private void OnGUI()
@@ -1211,13 +1611,18 @@ public sealed class PrototypeWorld : MonoBehaviour
                 GUI.Box(new Rect(gate.x - 40, Screen.height - gate.y - 48, 80, 24), map.Destination);
 
             if (!string.IsNullOrEmpty(localTag))
-                DrawNameplate(player.transform.position, $"You [{localTag}]");
+                DrawNameplate(player.transform.position, localDead ? $"You [{localTag}] [DEAD]" : $"You [{localTag}]");
 
             foreach (var remote in remotes.Values)
-                DrawNameplate(remote.VisualPosition, remote.Tag);
+                DrawNameplate(remote.VisualPosition, remote.IsDead ? $"{remote.Tag} [DEAD]" : remote.Tag);
 
             foreach (var monster in monsters.Values)
+            {
                 DrawNameplate(monster.VisualPosition, $"{monster.DisplayName} #{monster.EntityId} [{MonsterProtocol.FormatAiState(monster.AiState)}]");
+                DrawMonsterHpBar(monster.VisualPosition, monster.CurrentHp, monster.MaxHp);
+            }
+
+            DrawFloatingTexts();
         }
 
         if (!link.LegacyAutoSync && screenState == ClientScreenState.InWorld)
@@ -1232,17 +1637,35 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (GUI.Button(new Rect(248, 37, 98, 24), link.Online ? "Disconnect" : "Reconnect"))
                 link.Toggle();
         }
-        GUI.Label(new Rect(22, 84, 326, 20), "Click ground / gold gate     Q / E  Orbit");
+        GUI.Label(new Rect(22, 84, 326, 20), "Click ground / monster     Q / E  Orbit");
 
         if (localStats != null && screenState == ClientScreenState.InWorld)
         {
             string cls = CharacterClassCatalog.DisplayNameOf(localStats.ClassId);
+            string deadTag = localDead ? " [DEAD]" : string.Empty;
             GUI.Box(new Rect(12, 118, 256, 110), "");
-            GUI.Label(new Rect(22, 122, 238, 20), $"{localTag}  [{cls}]  Lv {localStats.Level}");
+            GUI.Label(new Rect(22, 122, 238, 20), $"{localTag}  [{cls}]  Lv {localStats.Level}{deadTag}");
             GUI.Label(new Rect(22, 142, 238, 20), $"HP {localStats.CurrentHp}/{localStats.MaxHp}   SP {localStats.CurrentSp}/{localStats.MaxSp}");
             GUI.Label(new Rect(22, 162, 238, 20), $"STR {localStats.Base.Str}   AGI {localStats.Base.Agi}   VIT {localStats.Base.Vit}");
             GUI.Label(new Rect(22, 182, 238, 20), $"INT {localStats.Base.Int}   DEX {localStats.Base.Dex}   LUK {localStats.Base.Luk}");
             GUI.Label(new Rect(22, 202, 238, 20), $"ATK {localStats.Derived.Attack}   DEF {localStats.Derived.Defense}  (Debug)");
+        }
+
+        if (!string.IsNullOrEmpty(combatStatusBanner) && screenState == ClientScreenState.InWorld)
+        {
+            GUI.Box(new Rect(Screen.width * 0.5f - 140f, 14f, 280f, 28f), combatStatusBanner);
+        }
+
+        if (localDead && screenState == ClientScreenState.InWorld)
+        {
+            float w = 320f;
+            float h = 118f;
+            float x = (Screen.width - w) * 0.5f;
+            float y = (Screen.height - h) * 0.5f;
+            GUI.Box(new Rect(x, y, w, h), "YOU DIED");
+            GUI.Label(new Rect(x + 16f, y + 32f, w - 32f, 36f), "Return to Map_A (Safe Point) with full HP/SP?\n(No EXP or item penalty in prototype)");
+            if (GUI.Button(new Rect(x + 70f, y + 76f, 180f, 28f), "Respawn at Map_A"))
+                link.Respawn();
         }
     }
 }
