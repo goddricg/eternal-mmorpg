@@ -7,14 +7,18 @@ namespace Eternal.Shared
 {
     public enum MonsterBehaviorType
     {
-        PassiveWander = 0
+        PassiveWander = 0,
+        PassiveRetaliatory = 1
     }
 
     public enum MonsterAiState
     {
         Idle = 0,
         Wander = 1,
-        Return = 2
+        Return = 2,
+        Chase = 3,
+        Attack = 4,
+        Dead = 5
     }
 
     // Static monster definition (Layer 1 of ADR-003). Pure .NET Standard 2.1, zero Unity API.
@@ -28,6 +32,9 @@ namespace Eternal.Shared
         public int Attack { get; }
         public int Defense { get; }
         public float MoveSpeed { get; }
+        public float AttackRange { get; }
+        public float AttackIntervalSeconds { get; }
+        public float CombatLeashRadius { get; }
         public MonsterBehaviorType BehaviorType { get; }
         public bool IsProvisionalTestValue { get; }
 
@@ -41,6 +48,9 @@ namespace Eternal.Shared
             int defense,
             float moveSpeed,
             MonsterBehaviorType behaviorType,
+            float attackRange = 1.8f,
+            float attackIntervalSeconds = 1.0f,
+            float combatLeashRadius = 5.5f,
             bool isProvisionalTestValue = true)
         {
             MonsterDefinitionId = monsterDefinitionId;
@@ -51,6 +61,9 @@ namespace Eternal.Shared
             Attack = attack;
             Defense = defense;
             MoveSpeed = moveSpeed;
+            AttackRange = attackRange;
+            AttackIntervalSeconds = attackIntervalSeconds;
+            CombatLeashRadius = combatLeashRadius;
             BehaviorType = behaviorType;
             IsProvisionalTestValue = isProvisionalTestValue;
         }
@@ -71,6 +84,9 @@ namespace Eternal.Shared
             if (Attack < 1) { reason = "Attack must be >= 1"; return false; }
             if (Defense < 0) { reason = "Defense must be >= 0"; return false; }
             if (!WorldProtocol.IsFinite(MoveSpeed) || MoveSpeed <= 0f || MoveSpeed > 20f) { reason = "MoveSpeed invalid"; return false; }
+            if (!WorldProtocol.IsFinite(AttackRange) || AttackRange <= 0f || AttackRange > 20f) { reason = "AttackRange invalid"; return false; }
+            if (!WorldProtocol.IsFinite(AttackIntervalSeconds) || AttackIntervalSeconds < 0.05f || AttackIntervalSeconds > 60f) { reason = "AttackIntervalSeconds invalid"; return false; }
+            if (!WorldProtocol.IsFinite(CombatLeashRadius) || CombatLeashRadius <= 0f || CombatLeashRadius > 50f) { reason = "CombatLeashRadius invalid"; return false; }
             reason = string.Empty;
             return true;
         }
@@ -104,7 +120,10 @@ namespace Eternal.Shared
             attack: 12,
             defense: 4,
             moveSpeed: 2.2f,
-            behaviorType: MonsterBehaviorType.PassiveWander,
+            behaviorType: MonsterBehaviorType.PassiveRetaliatory,
+            attackRange: 1.8f,
+            attackIntervalSeconds: 1.0f,
+            combatLeashRadius: 5.5f,
             isProvisionalTestValue: true);
 
         public static readonly IReadOnlyDictionary<string, MonsterDefinition> All =
@@ -297,6 +316,7 @@ namespace Eternal.Shared
         public const string ReasonLifecycle = "LIFECYCLE";
         public const string ReasonAdmin = "ADMIN";
         public const string ReasonMap = "MAP";
+        public const string ReasonDeath = "DEATH";
 
         private static readonly string[] ForbiddenClientVerbs =
         {
@@ -327,6 +347,9 @@ namespace Eternal.Shared
                 case MonsterAiState.Idle: return "IDLE";
                 case MonsterAiState.Wander: return "WANDER";
                 case MonsterAiState.Return: return "RETURN";
+                case MonsterAiState.Chase: return "CHASE";
+                case MonsterAiState.Attack: return "ATTACK";
+                case MonsterAiState.Dead: return "DEAD";
                 default: return "IDLE";
             }
         }
@@ -336,6 +359,9 @@ namespace Eternal.Shared
             if (string.Equals(token, "IDLE", StringComparison.Ordinal)) { state = MonsterAiState.Idle; return true; }
             if (string.Equals(token, "WANDER", StringComparison.Ordinal)) { state = MonsterAiState.Wander; return true; }
             if (string.Equals(token, "RETURN", StringComparison.Ordinal)) { state = MonsterAiState.Return; return true; }
+            if (string.Equals(token, "CHASE", StringComparison.Ordinal)) { state = MonsterAiState.Chase; return true; }
+            if (string.Equals(token, "ATTACK", StringComparison.Ordinal)) { state = MonsterAiState.Attack; return true; }
+            if (string.Equals(token, "DEAD", StringComparison.Ordinal)) { state = MonsterAiState.Dead; return true; }
             state = MonsterAiState.Idle;
             return false;
         }
