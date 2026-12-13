@@ -194,7 +194,7 @@ The documentation and Unity template asset notice are on the separate `phase/004
 - **Agent**: Mimi / Antigravity (`Gemini Neon`)
 - **Closure & Merge Confirmation**: SAN confirmed manual QA, approved PR #4 merge and Phase 007-B provisional monster test values (`TestMonster_001`). PR #4 (`feature/007a-character-stats`, including Mew code review fix `20895c92` enforcing `MaxLevel` upper bound in `StatsProtocol.TryParseStats`) was merged cleanly into `main` at `6470cb0321e7f464fc9b87f72eb3691853deb46a` and logged in Google Drive `Development Log` Revision 24.
 
-## Phase 007-B — Monster & AI Foundation (Automated QA PASS; SAN Manual QA & PR Review Pending), 2026-12-13
+## Phase 007-B — Monster & AI Foundation (Automated QA PASS & SAN Manual QA PASS; PR Review & Merge Pending), 2026-12-13
 
 - **Date / Time**: 2026-12-13 18:03 +07:00
 - **Agent**: Mimi / Antigravity (`Gemini Neon`)
@@ -225,6 +225,17 @@ The documentation and Unity template asset notice are on the separate `phase/004
 - **Known Issues / Scope Notes**:
   - Combat, aggro/chase, damage, player death, EXP, level-up, loot, and inventory are intentionally out of scope for Phase 007-B.
   - All `TestMonster_001` stats and `Map_A` / `Map_B` spawn placements are strictly provisional test values pending future SAN design lock.
-  - Interactive visual & control Manual QA by SAN (`.\Tools\Play-Local.ps1 -Players 2`) and code review of Draft PR #5 by Mew / SAN are pending before merge.
+- **SAN Manual QA — PASS (2026-12-13 18:14 +07:00)**:
+  - SAN interactively tested two live Windows client windows via `.\Tools\Play-Local.ps1 -Players 2` (`EternalServer` PID `27088`, clients PIDs `16448` / `40300`) and verified all 5 checks:
+    1. Login to `Map_A`: confirmed safe zone (`Monsters: 0`, zero monsters spawned).
+    2. Crossed to `Map_B` on both clients: observed both `TestMonster_001` instances with matching names, IDs, colors, and live AI states.
+    3. Cross-client synchronization: confirmed monsters moved smoothly and simultaneously across both windows.
+    4. Controls & Camera: confirmed click-to-move and `Q`/`E` 180° camera rotation worked cleanly with directional monster facing and zero input interference.
+    5. Returned to `Map_A`: confirmed zero monsters / zero ghosts remained.
+- **Draft Pull Request #5 (Open & Verified)**:
+  - URL: <https://github.com/goddricg/eternal-mmorpg/pull/5>
+  - Title: `Phase 007-B: Monster & AI Foundation (Draft)`
+  - Branches: `main` (`6470cb0321e7f464fc9b87f72eb3691853deb46a`) ← `feature/007b-monster-ai`
+  - Status: `open`, `draft=true`, `merged=false`
 - **Next Authorized Action**:
-  - SAN tests live 2-client visuals & monster behavior in `Map_B` (`.\Tools\Play-Local.ps1 -Players 2`), Mew reviews Draft PR #5 (`feature/007b-monster-ai`), and await explicit SAN approval before merging PR #5 or starting Phase 007-C (Combat System).
+  - Mew reviews Draft PR #5 (<https://github.com/goddricg/eternal-mmorpg/pull/5>; Automated QA 20/20 PASS + SAN Manual QA 5/5 PASS) and await explicit SAN approval before merging PR #5 into `main`. Stop at Phase 007-B; do NOT start Phase 007-C (Combat System) until SAN grants explicit approval.
