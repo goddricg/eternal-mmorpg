@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using Eternal.Server;
 using Eternal.Server.Combat;
+using Eternal.Server.Loot;
 using Eternal.Server.Monsters;
 using Eternal.Server.Persistence;
 using Eternal.Server.Security;
@@ -21,6 +22,8 @@ int? monsterIdleMs = ParseOptionalPositiveIntOption(args, "--monster-idle-ms");
 int? monsterRespawnMs = ParseOptionalPositiveIntOption(args, "--monster-respawn-ms");
 int attackIntervalMs = ParsePositiveIntOption(args, "--attack-interval-ms", 1000);
 int monsterAttackIntervalMs = ParsePositiveIntOption(args, "--monster-attack-interval-ms", 1000);
+int? lootSeed = ParseOptionalIntOption(args, "--loot-seed");
+int lootLifetimeMs = ParsePositiveIntOption(args, "--loot-lifetime-ms", LootProtocol.DefaultLifetimeMs);
 
 // Maintenance CLI commands: --backup <dest> or --restore <src>
 string? backupTarget = OptionalOption(args, "--backup");
@@ -89,12 +92,18 @@ var combatOptions = new CombatOptions
     PlayerAttackIntervalSeconds = attackIntervalMs / 1000f,
     MonsterAttackIntervalSeconds = monsterAttackIntervalMs / 1000f
 };
+var lootOptions = new LootOptions
+{
+    Seed = lootSeed,
+    LifetimeMs = lootLifetimeMs
+};
 var serverMetrics = new ServerMetrics();
 
 WorldState? worldRef = null;
 // Transfers and combat snapshots share SQLite with rewards. A busy writer
 // must not keep the tick from processing the next combat outcome.
 var immediate = Channel.CreateBounded<CharacterPersistenceSnapshot>(512);
+var lootExpiry = Channel.CreateBounded<IReadOnlyList<Guid>>(512);
 void PersistImmediate(CharacterPersistenceSnapshot snap)
 {
     try
@@ -108,21 +117,39 @@ void PersistImmediate(CharacterPersistenceSnapshot snap)
         Log($"PERSIST_ERROR immediate char={snap.CharacterId:N} {e.Message}");
     }
 }
+void PersistLootExpiry(IReadOnlyList<Guid> ids)
+{
+    try
+    {
+        store.MarkWorldLootExpired(ids);
+    }
+    catch (PersistenceException e)
+    {
+        Log($"PERSIST_ERROR loot_expire count={ids.Count} {e.Message}");
+    }
+}
 var world = new WorldState(Log, snap =>
 {
     // Prefer backpressure over losing a snapshot if storage remains unavailable.
     if (!immediate.Writer.TryWrite(snap)) PersistImmediate(snap);
-}, monsterOptions, combatOptions, serverMetrics, store);
+}, monsterOptions, combatOptions, serverMetrics, store, lootOptions, expiredIds =>
+{
+    if (!lootExpiry.Writer.TryWrite(expiredIds)) PersistLootExpiry(expiredIds);
+});
 worldRef = world;
 var immediateLoop = Task.Run(async () =>
 {
     await foreach (var snap in immediate.Reader.ReadAllAsync()) PersistImmediate(snap);
 });
+var lootExpiryLoop = Task.Run(async () =>
+{
+    await foreach (var batch in lootExpiry.Reader.ReadAllAsync()) PersistLootExpiry(batch);
+});
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
 try { listener.Start(); }
 catch (SocketException e) { Console.Error.WriteLine($"BIND_FAILED {e.SocketErrorCode}"); return 1; }
-Log($"LISTEN {endpoint} mode={(allowLegacyUnauth ? "LEGACY_TEST" : "AUTH_ENFORCED")} monsters={world.ActiveMonsterCount} seed={monsterSeed}");
+Log($"LISTEN {endpoint} mode={(allowLegacyUnauth ? "LEGACY_TEST" : "AUTH_ENFORCED")} monsters={world.ActiveMonsterCount} loot={world.ActiveLootCount} seed={monsterSeed} lootSeed={(lootSeed.HasValue ? lootSeed.Value.ToString(CultureInfo.InvariantCulture) : "csprng")} lootLifetimeMs={lootLifetimeMs}");
 
 if (Console.IsInputRedirected)
 {
@@ -253,8 +280,11 @@ finally
     await Task.WhenAll(workers);
     await tickLoop;
     await autosaveLoop;
+    await world.WaitPendingRewardsAsync();
     immediate.Writer.TryComplete();
     await immediateLoop;
+    lootExpiry.Writer.TryComplete();
+    await lootExpiryLoop;
 
     try { store.Checkpoint(); }
     catch (PersistenceException e) { Log($"PERSIST_ERROR checkpoint {e.Message}"); }
@@ -533,6 +563,7 @@ async Task Serve(TcpClient peer)
                         StatsProtocol.IsForbiddenClientStatMutation(message) ||
                         MonsterProtocol.IsForbiddenClientMonsterCommand(message) ||
                         CombatProtocol.IsForbiddenClientCombatMutation(message) ||
+                        LootProtocol.IsForbiddenClientLootCommand(message) ||
                         message == CombatProtocol.CancelAttackVerb ||
                         message == CombatProtocol.RespawnVerb ||
                         message.StartsWith(CombatProtocol.AttackVerb + " ", StringComparison.Ordinal) ||
@@ -789,6 +820,13 @@ async Task Serve(TcpClient peer)
                         continue;
                     }
 
+                    if (LootProtocol.IsForbiddenClientLootCommand(message))
+                    {
+                        Log($"AUTHZ_DENY loot_cmd {id:N} account={authAccount.AccountId:N}");
+                        Send(stream, Unauthorized);
+                        continue;
+                    }
+
                     if (message == State || message == Snapshot || message == Sync ||
                         message == "GET_EXP" || message == StatsProtocol.GetStatsVerb ||
                         message == CombatProtocol.CancelAttackVerb ||
@@ -852,6 +890,13 @@ async Task Serve(TcpClient peer)
                 if (CombatProtocol.IsForbiddenClientCombatMutation(message))
                 {
                     Log($"AUTHZ_DENY combat_cmd {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
+                    inWorldPlayer.Enqueue(Unauthorized);
+                    continue;
+                }
+
+                if (LootProtocol.IsForbiddenClientLootCommand(message))
+                {
+                    Log($"AUTHZ_DENY loot_cmd {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
                     inWorldPlayer.Enqueue(Unauthorized);
                     continue;
                 }
@@ -1029,6 +1074,15 @@ static int ParseIntOption(string[] argv, string key, int fallback)
 {
     string? raw = OptionalOption(argv, key);
     if (raw == null) return fallback;
+    if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+        throw new ArgumentException($"Expected integer for {key}.");
+    return v;
+}
+
+static int? ParseOptionalIntOption(string[] argv, string key)
+{
+    string? raw = OptionalOption(argv, key);
+    if (raw == null) return null;
     if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
         throw new ArgumentException($"Expected integer for {key}.");
     return v;

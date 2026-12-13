@@ -7,7 +7,7 @@ namespace Eternal.Server.Persistence;
 // SQLite (WAL mode) implementation of IPersistenceStore per ADR-002 and ADR-003.
 internal sealed partial class SqlitePersistenceStore : IPersistenceStore
 {
-    public const int LatestSchemaVersion = 4;
+    public const int LatestSchemaVersion = 5;
 
     private readonly object dbLock = new();
     private readonly Dictionary<Guid, long> committedVitals = new();
@@ -187,6 +187,48 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                         INSERT INTO schema_migrations VALUES(4,'Damage shares',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
                         """);
                     current = 4;
+                }
+
+                if (current < 5)
+                {
+                    ExecuteNonQuery(conn, tx, """
+                        CREATE TABLE IF NOT EXISTS loot_outcomes (
+                            run_id TEXT NOT NULL,
+                            outcome_id INTEGER NOT NULL,
+                            owner_character_id TEXT NOT NULL REFERENCES characters(character_id),
+                            definition TEXT NOT NULL,
+                            entity INTEGER NOT NULL,
+                            generation INTEGER NOT NULL,
+                            map_id TEXT NOT NULL,
+                            pos_x REAL NOT NULL,
+                            pos_z REAL NOT NULL,
+                            rolled_count INTEGER NOT NULL CHECK(rolled_count >= 0),
+                            created_utc TEXT NOT NULL,
+                            PRIMARY KEY(run_id, outcome_id),
+                            UNIQUE(run_id, entity, generation),
+                            FOREIGN KEY(run_id, outcome_id) REFERENCES reward_receipts(run_id, outcome_id)
+                        );
+                        CREATE TABLE IF NOT EXISTS world_loot (
+                            loot_id TEXT PRIMARY KEY,
+                            run_id TEXT NOT NULL,
+                            outcome_id INTEGER NOT NULL,
+                            entry_index INTEGER NOT NULL,
+                            owner_character_id TEXT NOT NULL REFERENCES characters(character_id),
+                            item_definition_id TEXT NOT NULL,
+                            quantity INTEGER NOT NULL CHECK(quantity > 0),
+                            map_id TEXT NOT NULL,
+                            pos_x REAL NOT NULL,
+                            pos_z REAL NOT NULL,
+                            state TEXT NOT NULL CHECK(state IN ('ACTIVE', 'EXPIRED')),
+                            created_utc TEXT NOT NULL,
+                            expires_utc TEXT NOT NULL,
+                            UNIQUE(run_id, outcome_id, entry_index),
+                            FOREIGN KEY(run_id, outcome_id) REFERENCES loot_outcomes(run_id, outcome_id)
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_world_loot_active_owner_map ON world_loot(state, owner_character_id, map_id);
+                        INSERT INTO schema_migrations VALUES(5,'Durable loot outcomes and world loot',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                        """);
+                    current = 5;
                 }
 
                 tx.Commit();

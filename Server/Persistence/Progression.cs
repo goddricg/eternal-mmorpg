@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Numerics;
 using Eternal.Shared;
 using Microsoft.Data.Sqlite;
 
@@ -41,7 +43,15 @@ internal sealed partial class SqlitePersistenceStore
     public RewardResult CommitReward(KillReward reward) =>
         CommitShares(reward, [new(reward.Account, reward.Character, 1)])[reward.Character];
 
-    public IReadOnlyDictionary<Guid, RewardResult> CommitShares(KillReward reward, IReadOnlyList<DamageCredit> credits)
+    public IReadOnlyDictionary<Guid, RewardResult> CommitShares(KillReward reward, IReadOnlyList<DamageCredit> credits) =>
+        CommitKillSettlement(reward, credits, lootPlan: null).Rewards;
+
+    // Single SQLite BEGIN IMMEDIATE transaction committing EXP shares, level-up vitals refills,
+    // and durable loot outcomes (including no-drop records) atomically with full rollback on error.
+    public KillSettlementResult CommitKillSettlement(
+        KillReward reward,
+        IReadOnlyList<DamageCredit> credits,
+        LootRollPlan? lootPlan)
     {
         if (!credits.Any(c => c.Character == reward.Character && c.Account == reward.Account) ||
             credits.Any(c => c.Damage <= 0) || credits.Select(c => c.Character).Distinct().Count() != credits.Count)
@@ -49,6 +59,9 @@ internal sealed partial class SqlitePersistenceStore
         if (reward.Run == Guid.Empty || reward.Outcome <= 0 || reward.Generation <= 0 ||
             !MonsterProtocol.IsMonsterEntityId(reward.Entity) || reward.Amount <= 0)
             throw new PersistenceException("Invalid kill identity or definition");
+
+        if (lootPlan != null)
+            ValidateLootPlan(lootPlan);
 
         lock (dbLock)
         {
@@ -58,9 +71,10 @@ internal sealed partial class SqlitePersistenceStore
                 using var tx = BeginImmediate(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.Transaction = tx;
+                string runStr = reward.Run.ToString("N");
                 cmd.Parameters.AddWithValue("$char", reward.Character.ToString("N"));
                 cmd.Parameters.AddWithValue("$owner", reward.Account.ToString("N"));
-                cmd.Parameters.AddWithValue("$run", reward.Run.ToString("N"));
+                cmd.Parameters.AddWithValue("$run", runStr);
                 cmd.Parameters.AddWithValue("$event", reward.Outcome);
                 cmd.Parameters.AddWithValue("$def", reward.Definition);
                 cmd.Parameters.AddWithValue("$entity", reward.Entity);
@@ -128,16 +142,317 @@ internal sealed partial class SqlitePersistenceStore
                     update.Parameters.AddWithValue("$hp", max.MaxHp);
                     update.Parameters.AddWithValue("$sp", max.MaxSp);
                     update.Parameters.AddWithValue("$char", credit.Character.ToString("N"));
-                    update.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
+                    update.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
                     if (update.ExecuteNonQuery() != 1) throw new PersistenceException("Reward update failed");
                 }
+
+                bool lootRecorded = false;
+                bool lootDuplicate = false;
+                var spawnedLoot = new List<WorldLootRecord>();
+
+                if (lootPlan != null)
+                {
+                    lootRecorded = true;
+                    string ownerCharStr = lootPlan.OwnerCharacterId.ToString("N");
+                    string ownerAcctStr = lootPlan.OwnerAccountId.ToString("N");
+
+                    using (var ownerCheck = conn.CreateCommand())
+                    {
+                        ownerCheck.Transaction = tx;
+                        ownerCheck.CommandText = "SELECT 1 FROM characters WHERE character_id=$cid AND account_id=$aid";
+                        ownerCheck.Parameters.AddWithValue("$cid", ownerCharStr);
+                        ownerCheck.Parameters.AddWithValue("$aid", ownerAcctStr);
+                        if (ownerCheck.ExecuteScalar() == null)
+                            throw new PersistenceException("Loot ownership mismatch");
+                    }
+
+                    DateTime createdUtc = lootPlan.CreatedUtc.Kind == DateTimeKind.Utc
+                        ? lootPlan.CreatedUtc
+                        : lootPlan.CreatedUtc.ToUniversalTime();
+                    DateTime expiresUtc = lootPlan.ExpiresUtc.Kind == DateTimeKind.Utc
+                        ? lootPlan.ExpiresUtc
+                        : lootPlan.ExpiresUtc.ToUniversalTime();
+                    string createdIso = createdUtc.ToString("O", CultureInfo.InvariantCulture);
+                    string expiresIso = expiresUtc.ToString("O", CultureInfo.InvariantCulture);
+
+                    using (var outcomeCmd = conn.CreateCommand())
+                    {
+                        outcomeCmd.Transaction = tx;
+                        outcomeCmd.CommandText = """
+                            INSERT INTO loot_outcomes(
+                                run_id, outcome_id, owner_character_id, definition, entity, generation,
+                                map_id, pos_x, pos_z, rolled_count, created_utc
+                            )
+                            VALUES($run, $event, $lchar, $def, $entity, $gen, $map, $ox, $oz, $cnt, $created)
+                            ON CONFLICT(run_id, outcome_id) DO NOTHING
+                            """;
+                        outcomeCmd.Parameters.AddWithValue("$run", runStr);
+                        outcomeCmd.Parameters.AddWithValue("$event", reward.Outcome);
+                        outcomeCmd.Parameters.AddWithValue("$lchar", ownerCharStr);
+                        outcomeCmd.Parameters.AddWithValue("$def", reward.Definition);
+                        outcomeCmd.Parameters.AddWithValue("$entity", reward.Entity);
+                        outcomeCmd.Parameters.AddWithValue("$gen", reward.Generation);
+                        outcomeCmd.Parameters.AddWithValue("$map", lootPlan.MapId);
+                        outcomeCmd.Parameters.AddWithValue("$ox", (double)lootPlan.OriginX);
+                        outcomeCmd.Parameters.AddWithValue("$oz", (double)lootPlan.OriginZ);
+                        outcomeCmd.Parameters.AddWithValue("$cnt", lootPlan.Items.Count);
+                        outcomeCmd.Parameters.AddWithValue("$created", createdIso);
+                        lootDuplicate = outcomeCmd.ExecuteNonQuery() == 0;
+                    }
+
+                    if (duplicate != lootDuplicate)
+                        throw new PersistenceException("Conflicting reward and loot outcome state");
+
+                    if (lootDuplicate)
+                    {
+                        // Verify identity matches and read back the ORIGINAL committed loot items (never re-roll).
+                        using (var verifyCmd = conn.CreateCommand())
+                        {
+                            verifyCmd.Transaction = tx;
+                            verifyCmd.CommandText = """
+                                SELECT rolled_count FROM loot_outcomes
+                                WHERE run_id=$run AND outcome_id=$event
+                                  AND owner_character_id=$lchar AND definition=$def
+                                  AND entity=$entity AND generation=$gen
+                                """;
+                            verifyCmd.Parameters.AddWithValue("$run", runStr);
+                            verifyCmd.Parameters.AddWithValue("$event", reward.Outcome);
+                            verifyCmd.Parameters.AddWithValue("$lchar", ownerCharStr);
+                            verifyCmd.Parameters.AddWithValue("$def", reward.Definition);
+                            verifyCmd.Parameters.AddWithValue("$entity", reward.Entity);
+                            verifyCmd.Parameters.AddWithValue("$gen", reward.Generation);
+                            if (verifyCmd.ExecuteScalar() == null)
+                                throw new PersistenceException("Conflicting loot outcome");
+                        }
+
+                        using var readLoot = conn.CreateCommand();
+                        readLoot.Transaction = tx;
+                        readLoot.CommandText = """
+                            SELECT loot_id, run_id, outcome_id, entry_index, owner_character_id,
+                                   item_definition_id, quantity, map_id, pos_x, pos_z, created_utc, expires_utc
+                            FROM world_loot
+                            WHERE run_id=$run AND outcome_id=$event
+                            ORDER BY entry_index ASC
+                            """;
+                        readLoot.Parameters.AddWithValue("$run", runStr);
+                        readLoot.Parameters.AddWithValue("$event", reward.Outcome);
+                        using var reader = readLoot.ExecuteReader();
+                        while (reader.Read())
+                            spawnedLoot.Add(ReadWorldLoot(reader));
+                    }
+                    else if (lootPlan.Items.Count > 0)
+                    {
+                        using var insLoot = conn.CreateCommand();
+                        insLoot.Transaction = tx;
+                        insLoot.CommandText = """
+                            INSERT INTO world_loot(
+                                loot_id, run_id, outcome_id, entry_index, owner_character_id,
+                                item_definition_id, quantity, map_id, pos_x, pos_z, state, created_utc, expires_utc
+                            )
+                            VALUES($lid, $run, $event, $idx, $lchar, $item, $qty, $map, $x, $z, 'ACTIVE', $created, $expires)
+                            """;
+                        var pLid = insLoot.Parameters.Add("$lid", SqliteType.Text);
+                        var pRun = insLoot.Parameters.Add("$run", SqliteType.Text);
+                        var pEvt = insLoot.Parameters.Add("$event", SqliteType.Integer);
+                        var pIdx = insLoot.Parameters.Add("$idx", SqliteType.Integer);
+                        var pChar = insLoot.Parameters.Add("$lchar", SqliteType.Text);
+                        var pItem = insLoot.Parameters.Add("$item", SqliteType.Text);
+                        var pQty = insLoot.Parameters.Add("$qty", SqliteType.Integer);
+                        var pMap = insLoot.Parameters.Add("$map", SqliteType.Text);
+                        var pX = insLoot.Parameters.Add("$x", SqliteType.Real);
+                        var pZ = insLoot.Parameters.Add("$z", SqliteType.Real);
+                        var pCreated = insLoot.Parameters.Add("$created", SqliteType.Text);
+                        var pExpires = insLoot.Parameters.Add("$expires", SqliteType.Text);
+
+                        pRun.Value = runStr;
+                        pEvt.Value = reward.Outcome;
+                        pChar.Value = ownerCharStr;
+                        pMap.Value = lootPlan.MapId;
+                        pCreated.Value = createdIso;
+                        pExpires.Value = expiresIso;
+
+                        for (int i = 0; i < lootPlan.Items.Count; i++)
+                        {
+                            var item = lootPlan.Items[i];
+                            pLid.Value = item.LootId.ToString("N");
+                            pIdx.Value = item.EntryIndex;
+                            pItem.Value = item.ItemDefinitionId;
+                            pQty.Value = item.Quantity;
+                            pX.Value = (double)item.PosX;
+                            pZ.Value = (double)item.PosZ;
+                            insLoot.ExecuteNonQuery();
+
+                            spawnedLoot.Add(new WorldLootRecord(
+                                item.LootId,
+                                reward.Run,
+                                reward.Outcome,
+                                item.EntryIndex,
+                                lootPlan.OwnerCharacterId,
+                                item.ItemDefinitionId,
+                                item.Quantity,
+                                lootPlan.MapId,
+                                item.PosX,
+                                item.PosZ,
+                                createdUtc,
+                                expiresUtc));
+                        }
+                    }
+                }
+
                 tx.Commit();
-                return results;
+                return new KillSettlementResult(results, lootRecorded, lootDuplicate, spawnedLoot);
             }
+            catch (PersistenceException) { throw; }
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or OverflowException or ArgumentOutOfRangeException)
             {
                 throw new PersistenceException("Reward transaction failed", inner: ex);
             }
         }
+    }
+
+    public IReadOnlyList<WorldLootRecord> LoadActiveWorldLoot(DateTime utcNow)
+    {
+        DateTime nowUtc = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+
+                var active = new List<WorldLootRecord>();
+                var expiredIds = new List<string>();
+
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = """
+                        SELECT loot_id, run_id, outcome_id, entry_index, owner_character_id,
+                               item_definition_id, quantity, map_id, pos_x, pos_z, created_utc, expires_utc
+                        FROM world_loot
+                        WHERE state = 'ACTIVE'
+                        ORDER BY created_utc ASC, entry_index ASC
+                        """;
+                    using var reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        var rec = ReadWorldLoot(reader);
+                        if (rec.ExpiresUtc <= nowUtc ||
+                            !ItemCatalog.TryGet(rec.ItemDefinitionId, out var def) ||
+                            rec.Quantity < 1 || rec.Quantity > def.MaxStackSize ||
+                            !Map.All.ContainsKey(rec.MapId))
+                        {
+                            expiredIds.Add(rec.LootId.ToString("N"));
+                        }
+                        else
+                        {
+                            active.Add(rec);
+                        }
+                    }
+                }
+
+                if (expiredIds.Count > 0)
+                {
+                    using var expireCmd = conn.CreateCommand();
+                    expireCmd.Transaction = tx;
+                    expireCmd.CommandText = "UPDATE world_loot SET state = 'EXPIRED' WHERE loot_id = $id AND state = 'ACTIVE'";
+                    var pId = expireCmd.Parameters.Add("$id", SqliteType.Text);
+                    for (int i = 0; i < expiredIds.Count; i++)
+                    {
+                        pId.Value = expiredIds[i];
+                        expireCmd.ExecuteNonQuery();
+                    }
+                }
+
+                tx.Commit();
+                return active;
+            }
+            catch (PersistenceException) { throw; }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or FormatException)
+            {
+                throw new PersistenceException($"LoadActiveWorldLoot failed: {ex.Message}", inner: ex);
+            }
+        }
+    }
+
+    public int MarkWorldLootExpired(IReadOnlyList<Guid> lootIds)
+    {
+        if (lootIds.Count == 0) return 0;
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                int updated = 0;
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE world_loot SET state = 'EXPIRED' WHERE loot_id = $id AND state = 'ACTIVE'";
+                var pId = cmd.Parameters.Add("$id", SqliteType.Text);
+                for (int i = 0; i < lootIds.Count; i++)
+                {
+                    pId.Value = lootIds[i].ToString("N");
+                    updated += cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+                return updated;
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"MarkWorldLootExpired failed: {ex.Message}", inner: ex);
+            }
+        }
+    }
+
+    private static void ValidateLootPlan(LootRollPlan plan)
+    {
+        if (plan.OwnerAccountId == Guid.Empty || plan.OwnerCharacterId == Guid.Empty)
+            throw new PersistenceException("Invalid loot owner identity");
+        if (string.IsNullOrEmpty(plan.MapId) || !Map.All.TryGetValue(plan.MapId, out var map))
+            throw new PersistenceException("Invalid loot map");
+        if (!WorldProtocol.IsFinite(plan.OriginX) || !WorldProtocol.IsFinite(plan.OriginZ) ||
+            !map.Contains(new Vector2(plan.OriginX, plan.OriginZ)))
+            throw new PersistenceException("Invalid loot origin coordinates");
+        if (plan.ExpiresUtc < plan.CreatedUtc)
+            throw new PersistenceException("Invalid loot expiration window");
+        if (plan.Items == null)
+            throw new PersistenceException("Invalid loot item list");
+
+        var seenIds = new HashSet<Guid>();
+        var seenEntries = new HashSet<int>();
+        for (int i = 0; i < plan.Items.Count; i++)
+        {
+            var item = plan.Items[i];
+            if (item.LootId == Guid.Empty || !seenIds.Add(item.LootId))
+                throw new PersistenceException("Invalid or duplicate loot ID");
+            if (item.EntryIndex < 0 || !seenEntries.Add(item.EntryIndex))
+                throw new PersistenceException("Invalid or duplicate loot entry index");
+            if (!ItemCatalog.TryGet(item.ItemDefinitionId, out var def))
+                throw new PersistenceException($"Unknown loot item definition: {item.ItemDefinitionId}");
+            if (item.Quantity < 1 || item.Quantity > def.MaxStackSize)
+                throw new PersistenceException($"Invalid loot quantity: {item.Quantity}");
+            if (!WorldProtocol.IsFinite(item.PosX) || !WorldProtocol.IsFinite(item.PosZ) ||
+                !map.Contains(new Vector2(item.PosX, item.PosZ)))
+                throw new PersistenceException("Invalid loot item coordinates");
+        }
+    }
+
+    private static WorldLootRecord ReadWorldLoot(SqliteDataReader r)
+    {
+        DateTime created = DateTime.Parse(r.GetString(10), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        DateTime expires = DateTime.Parse(r.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        return new WorldLootRecord(
+            Guid.ParseExact(r.GetString(0), "N"),
+            Guid.ParseExact(r.GetString(1), "N"),
+            r.GetInt64(2),
+            r.GetInt32(3),
+            Guid.ParseExact(r.GetString(4), "N"),
+            r.GetString(5),
+            r.GetInt32(6),
+            r.GetString(7),
+            (float)r.GetDouble(8),
+            (float)r.GetDouble(9),
+            created.Kind == DateTimeKind.Utc ? created : created.ToUniversalTime(),
+            expires.Kind == DateTimeKind.Utc ? expires : expires.ToUniversalTime());
     }
 }

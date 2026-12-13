@@ -23,6 +23,13 @@ internal sealed class ServerMetrics
     private long attackProcCount;
     private double totalAttackProcMs;
     private double maxAttackProcMs;
+    private long lootResolutionCount;
+    private double totalLootResMs;
+    private double maxLootResMs;
+    private long rewardTxCount;
+    private double totalRewardTxMs;
+    private double maxRewardTxMs;
+    private int maxRewardQueueDepth;
 
     public ServerMetrics()
     {
@@ -76,7 +83,28 @@ internal sealed class ServerMetrics
         }
     }
 
-    public string FormatSummary(int activePlayers, int activeMonsters)
+    public void RecordLootResolution(double durationMs)
+    {
+        lock (gate)
+        {
+            lootResolutionCount++;
+            totalLootResMs += durationMs;
+            if (durationMs > maxLootResMs) maxLootResMs = durationMs;
+        }
+    }
+
+    public void RecordRewardTransaction(double durationMs, int queueDepth)
+    {
+        lock (gate)
+        {
+            rewardTxCount++;
+            totalRewardTxMs += durationMs;
+            if (durationMs > maxRewardTxMs) maxRewardTxMs = durationMs;
+            if (queueDepth > maxRewardQueueDepth) maxRewardQueueDepth = queueDepth;
+        }
+    }
+
+    public string FormatSummary(int activePlayers, int activeMonsters, int activeLoot = 0)
     {
         long ticks;
         double avgMs;
@@ -88,6 +116,11 @@ internal sealed class ServerMetrics
         long combatEvts;
         double atkAvgMs;
         double atkMaxMs;
+        double lootAvgMs;
+        double lootMaxMs;
+        double rewardTxAvgMs;
+        double rewardTxMaxMs;
+        int rewardQMax;
 
         lock (gate)
         {
@@ -101,6 +134,11 @@ internal sealed class ServerMetrics
             combatEvts = combatEventCount;
             atkAvgMs = attackProcCount > 0 ? totalAttackProcMs / attackProcCount : 0d;
             atkMaxMs = maxAttackProcMs;
+            lootAvgMs = lootResolutionCount > 0 ? totalLootResMs / lootResolutionCount : 0d;
+            lootMaxMs = maxLootResMs;
+            rewardTxAvgMs = rewardTxCount > 0 ? totalRewardTxMs / rewardTxCount : 0d;
+            rewardTxMaxMs = maxRewardTxMs;
+            rewardQMax = maxRewardQueueDepth;
         }
 
         double elapsedMs = Math.Max(1d, uptime.Elapsed.TotalMilliseconds);
@@ -114,8 +152,8 @@ internal sealed class ServerMetrics
 
         return string.Format(
             CultureInfo.InvariantCulture,
-            "METRICS ticks={0} tick_avg_ms={1:F4} tick_max_ms={2:F4} monsters={3} players={4} entities={5} cpu_ms={6:F2} cpu_pct={7:F2} net_msgs={8} monster_msgs={9} max_queue_depth={10} slow_drops={11} combat_events={12} combat_eps={13:F2} attack_avg_ms={14:F4} attack_max_ms={15:F4} gc_alloc_kb={16:F1}",
+            "METRICS ticks={0} tick_avg_ms={1:F4} tick_max_ms={2:F4} monsters={3} players={4} entities={5} cpu_ms={6:F2} cpu_pct={7:F2} net_msgs={8} monster_msgs={9} max_queue_depth={10} slow_drops={11} combat_events={12} combat_eps={13:F2} attack_avg_ms={14:F4} attack_max_ms={15:F4} gc_alloc_kb={16:F1} loot={17} loot_res_avg_ms={18:F4} loot_res_max_ms={19:F4} reward_tx_avg_ms={20:F4} reward_tx_max_ms={21:F4} reward_queue_max={22}",
             ticks, avgMs, maxMs, activeMonsters, activePlayers, entities, cpuMs, cpuPct, netMsgs, monMsgs, maxQ, drops,
-            combatEvts, combatEps, atkAvgMs, atkMaxMs, allocKb);
+            combatEvts, combatEps, atkAvgMs, atkMaxMs, allocKb, activeLoot, lootAvgMs, lootMaxMs, rewardTxAvgMs, rewardTxMaxMs, rewardQMax);
     }
 }

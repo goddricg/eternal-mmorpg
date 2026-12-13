@@ -32,6 +32,44 @@ internal sealed record CharacterStatsRecord(
     int CurrentSp,
     DateTime UpdatedUtc);
 
+internal sealed record LootRollItem(
+    Guid LootId,
+    int EntryIndex,
+    string ItemDefinitionId,
+    int Quantity,
+    float PosX,
+    float PosZ);
+
+internal sealed record LootRollPlan(
+    Guid OwnerAccountId,
+    Guid OwnerCharacterId,
+    string MapId,
+    float OriginX,
+    float OriginZ,
+    DateTime CreatedUtc,
+    DateTime ExpiresUtc,
+    IReadOnlyList<LootRollItem> Items);
+
+internal sealed record WorldLootRecord(
+    Guid LootId,
+    Guid RunId,
+    long OutcomeId,
+    int EntryIndex,
+    Guid OwnerCharacterId,
+    string ItemDefinitionId,
+    int Quantity,
+    string MapId,
+    float PosX,
+    float PosZ,
+    DateTime CreatedUtc,
+    DateTime ExpiresUtc);
+
+internal sealed record KillSettlementResult(
+    IReadOnlyDictionary<Guid, RewardResult> Rewards,
+    bool LootRecorded,
+    bool LootDuplicate,
+    IReadOnlyList<WorldLootRecord> SpawnedLoot);
+
 internal readonly record struct CharacterPersistenceSnapshot(
     Guid CharacterId,
     string MapId,
