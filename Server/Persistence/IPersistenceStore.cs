@@ -16,6 +16,8 @@ internal interface IPersistenceStore
     CharacterRecord CreateCharacter(Guid accountId, string name, string mapId, float posX, float posZ, int maxSlots, DateTime utcNow);
     void SaveCharacterState(Guid characterId, string mapId, float posX, float posZ, DateTime? lastLoginUtc = null);
     int SaveCharactersBatch(IReadOnlyList<(Guid CharacterId, string MapId, float PosX, float PosZ)> updates);
+    void SaveCharacterStateAndVitals(CharacterPersistenceSnapshot state, DateTime utcNow);
+    int SaveCharactersAndVitalsBatch(IReadOnlyList<CharacterPersistenceSnapshot> updates, DateTime utcNow);
 
     CharacterStatsRecord? FindCharacterStats(Guid characterId);
     void SaveCharacterStats(CharacterStatsRecord stats);

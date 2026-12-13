@@ -32,6 +32,14 @@ internal sealed record CharacterStatsRecord(
     int CurrentSp,
     DateTime UpdatedUtc);
 
+internal readonly record struct CharacterPersistenceSnapshot(
+    Guid CharacterId,
+    string MapId,
+    float PosX,
+    float PosZ,
+    int? CurrentHp,
+    int? CurrentSp);
+
 internal enum PersistenceConflict
 {
     None,

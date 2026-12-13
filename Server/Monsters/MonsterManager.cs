@@ -84,6 +84,13 @@ internal sealed class MonsterManager
     }
 
     public int ActiveCount => activeMonsters.Count;
+    public int MaxAllocatedEntityId => nextMonsterEntityId;
+
+    public void NotifyPlayerUnavailable(int playerEntityId)
+    {
+        for (int i = 0; i < activeMonsters.Count; i++)
+            activeMonsters[i].ClearCombatTargetIfMatching(playerEntityId);
+    }
 
     public void InitializeSpawns(long initialTick)
     {
@@ -168,7 +175,11 @@ internal sealed class MonsterManager
         return true;
     }
 
-    public List<MonsterWorldEvent>? Step(float elapsedSeconds, Func<long> allocateTick)
+    public List<MonsterWorldEvent>? Step(
+        float elapsedSeconds,
+        Func<long> allocateTick,
+        Func<int, string, (bool Valid, Vector2 Position)>? resolveTargetPlayer = null,
+        Action<MonsterInstance, int>? onMonsterAttackReady = null)
     {
         if (!WorldProtocol.IsFinite(elapsedSeconds) || elapsedSeconds <= 0f)
             return null;
@@ -215,10 +226,12 @@ internal sealed class MonsterManager
 
         for (int processed = 0; processed < budget; processed++)
         {
-            int idx = (aiCursor + processed) % count;
+            if (activeMonsters.Count == 0) break;
+            int idx = (aiCursor + processed) % activeMonsters.Count;
             var monster = activeMonsters[idx];
+            if (monster.IsDead) continue;
             var prevState = monster.AiState;
-            monster.StepAi(dt, PickWanderTarget, NextIdleSeconds);
+            monster.StepAi(dt, PickWanderTarget, NextIdleSeconds, resolveTargetPlayer, onMonsterAttackReady);
 
             if (monster.AiState != prevState)
             {
@@ -234,7 +247,7 @@ internal sealed class MonsterManager
             }
         }
 
-        aiCursor = (aiCursor + budget) % count;
+        aiCursor = activeMonsters.Count > 0 ? (aiCursor + budget) % activeMonsters.Count : 0;
         return events;
     }
 
