@@ -56,3 +56,21 @@ Publish and build using the commands above. Start EternalServer.exe, then run Et
 - SAN should report movement, camera, sprite and gate usability before acceptance.
 
 With the game server stopped, use python Tests/phase003.py and python Tests/phase004.py. The latter starts two players, projects gate targets to screen and exercises the real ground ray and network loop. Logs go to Builds/world-*.log. Interactive input is a separate human test.
+
+## Phase 005 — Multiplayer & World State
+
+Phase 005 extends TCP v1 with opt-in `SYNC 1` replication while preserving full Phase 003/004 compatibility. See [ADR 001](docs/ADR-001.md) for the 20 Hz world tick, message formats (`SELF`, `MAP`, `SNAP_BEGIN`, `SPAWN`, `SNAP_END`, `UPDATE`, `DESPAWN`), and map isolation rules.
+
+- To launch a local server and two player windows side-by-side for manual multiplayer QA:
+
+      .\Tools\Play-Local.ps1 -Players 2
+
+- Local travelers appear in gold/crimson (`You [E<id>-<short>]`); remote travelers appear in cyan/violet (`E<id>-<short>`), never accept local input, interpolate smoothly, isolate strictly by map (`Map_A` vs `Map_B`), and clear cleanly on map exit, disconnect, timeout, or crash.
+- With the game server stopped, run the full automated verification and regression suites:
+
+      . .\Tools\Enter-Development.ps1
+      python Tests/phase005.py
+      python Tests/phase004.py
+      python Tests/phase003.py
+
+  `Tests/phase005.py` exercises both multi-client TCP world-state/security/lifecycle checks and two live compiled `Eternal.exe` instances (`Builds/mp-server.log`, `Builds/mp-player-A.log`, `Builds/mp-player-B.log`). Interactive multiplayer QA by SAN remains a separate manual acceptance gate.
