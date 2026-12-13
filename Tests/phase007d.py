@@ -118,7 +118,7 @@ sql("DROP TABLE reward_shares", path=legacy)
 sql("DROP TABLE reward_receipts", path=legacy)
 sql("DELETE FROM schema_migrations WHERE version>=3", path=legacy)
 with server("migrated", legacy):
-    assert sql("SELECT max(version) FROM schema_migrations", path=legacy) == [(6,)]
+    assert sql("SELECT max(version) FROM schema_migrations", path=legacy) == [(7,)]
     assert sql("SELECT exp FROM character_stats WHERE character_id=?", (ids[winner],), legacy) == [(initial,)]
     print("PASS v2 to v4 migration")
 user, pwd = [("exp_one","Fixture_001"),("exp_two","Fixture_002")][winner]

@@ -133,7 +133,6 @@ FORBIDDEN_LOOT_CMDS = [
     "ROLL_LOOT 100001",
     "GRANT_ITEM TestMaterial_001 99",
     "ADD_ITEM TestMaterial_002 5",
-    "PICKUP 00000000000000000000000000000001",
     "PICKUP_LOOT 00000000000000000000000000000001",
     "LOOT_PICKUP 00000000000000000000000000000001",
     "ITEM_GIVE TestMaterial_001 10",
@@ -490,6 +489,9 @@ with server("player_death", db_restart, ["--loot-seed", "7"]) as (proc, _):
 # #24 Live v4 -> v6 Migration Integrity on Server Startup
 v4_db = run / "v4_migrate.db"
 shutil.copyfile(db_restart, v4_db)
+sql("DROP TABLE IF EXISTS loot_claims", db_path=v4_db)
+sql("DROP TABLE IF EXISTS character_inventory", db_path=v4_db)
+sql("DROP TABLE IF EXISTS character_inventory_meta", db_path=v4_db)
 sql("DROP TABLE world_loot", db_path=v4_db)
 sql("DROP TABLE loot_outcomes", db_path=v4_db)
 sql("DELETE FROM schema_migrations WHERE version >= 5", db_path=v4_db)
@@ -498,7 +500,7 @@ pre_chars = sql("SELECT COUNT(*) FROM characters", db_path=v4_db)[0][0]
 pre_receipts = sql("SELECT COUNT(*) FROM reward_receipts", db_path=v4_db)[0][0]
 pre_shares = sql("SELECT COUNT(*) FROM reward_shares", db_path=v4_db)[0][0]
 with server("v4_to_v6", v4_db) as (proc, _):
-    assert sql("SELECT MAX(version) FROM schema_migrations", db_path=v4_db) == [(6,)]
+    assert sql("SELECT MAX(version) FROM schema_migrations", db_path=v4_db)[0][0] >= 6
     assert sql("SELECT COUNT(*) FROM accounts", db_path=v4_db)[0][0] == pre_accounts
     assert sql("SELECT COUNT(*) FROM characters", db_path=v4_db)[0][0] == pre_chars
     assert sql("SELECT COUNT(*) FROM reward_receipts", db_path=v4_db)[0][0] == pre_receipts

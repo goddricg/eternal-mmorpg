@@ -25,6 +25,12 @@ int monsterAttackIntervalMs = ParsePositiveIntOption(args, "--monster-attack-int
 int? lootSeed = ParseOptionalIntOption(args, "--loot-seed");
 int lootLifetimeMs = ParsePositiveIntOption(args, "--loot-lifetime-ms", LootProtocol.DefaultLifetimeMs);
 int? explicitLootProtectMs = ParseOptionalNonNegIntOption(args, "--loot-protect-ms");
+int inventorySlots = ParsePositiveIntOption(args, "--inventory-slots", InventoryConstants.DefaultCapacity);
+if (inventorySlots < InventoryConstants.MinCapacity || inventorySlots > InventoryConstants.MaxCapacity)
+{
+    Console.Error.WriteLine($"INVALID_ARGS --inventory-slots ({inventorySlots}) must be in [{InventoryConstants.MinCapacity}, {InventoryConstants.MaxCapacity}]");
+    return 1;
+}
 int lootProtectMs = explicitLootProtectMs ?? (lootLifetimeMs >= LootProtocol.DefaultProtectionMs
     ? LootProtocol.DefaultProtectionMs
     : (lootLifetimeMs * 2) / 3);
@@ -41,7 +47,7 @@ if (backupTarget != null)
 {
     try
     {
-        var maintenanceStore = new SqlitePersistenceStore(dbPath);
+        var maintenanceStore = new SqlitePersistenceStore(dbPath, inventorySlots);
         maintenanceStore.InitializeAndMigrate();
         maintenanceStore.BackupTo(backupTarget);
         Log($"BACKUP_OK {Path.GetFullPath(backupTarget)}");
@@ -58,7 +64,7 @@ if (restoreSource != null)
     try
     {
         SqlitePersistenceStore.RestoreFrom(restoreSource, dbPath);
-        var verifyStore = new SqlitePersistenceStore(dbPath);
+        var verifyStore = new SqlitePersistenceStore(dbPath, inventorySlots);
         verifyStore.InitializeAndMigrate();
         Log($"RESTORE_OK {Path.GetFullPath(dbPath)} schema={verifyStore.SchemaVersion}");
         return 0;
@@ -70,7 +76,7 @@ if (restoreSource != null)
     }
 }
 
-IPersistenceStore store = new SqlitePersistenceStore(dbPath);
+IPersistenceStore store = new SqlitePersistenceStore(dbPath, inventorySlots);
 try
 {
     store.InitializeAndMigrate();
@@ -178,7 +184,7 @@ var lootExpiryLoop = Task.Run(async () =>
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
 try { listener.Start(); }
 catch (SocketException e) { Console.Error.WriteLine($"BIND_FAILED {e.SocketErrorCode}"); return 1; }
-Log($"LISTEN {endpoint} mode={(allowLegacyUnauth ? "LEGACY_TEST" : "AUTH_ENFORCED")} monsters={world.ActiveMonsterCount} loot={world.ActiveLootCount} seed={monsterSeed} lootSeed={(lootSeed.HasValue ? lootSeed.Value.ToString(CultureInfo.InvariantCulture) : "csprng")} lootProtectMs={lootProtectMs} lootLifetimeMs={lootLifetimeMs}");
+Log($"LISTEN {endpoint} mode={(allowLegacyUnauth ? "LEGACY_TEST" : "AUTH_ENFORCED")} monsters={world.ActiveMonsterCount} loot={world.ActiveLootCount} seed={monsterSeed} lootSeed={(lootSeed.HasValue ? lootSeed.Value.ToString(CultureInfo.InvariantCulture) : "csprng")} lootProtectMs={lootProtectMs} lootLifetimeMs={lootLifetimeMs} invSlots={inventorySlots}");
 
 if (Console.IsInputRedirected)
 {
@@ -595,6 +601,9 @@ async Task Serve(TcpClient peer)
                         MonsterProtocol.IsForbiddenClientMonsterCommand(message) ||
                         CombatProtocol.IsForbiddenClientCombatMutation(message) ||
                         LootProtocol.IsForbiddenClientLootCommand(message) ||
+                        InventoryProtocol.IsForbiddenClientInventoryMutation(message) ||
+                        message == InventoryProtocol.GetInventoryVerb ||
+                        message.StartsWith(InventoryProtocol.PickupVerb + " ", StringComparison.Ordinal) ||
                         message == CombatProtocol.CancelAttackVerb ||
                         message == CombatProtocol.RespawnVerb ||
                         message.StartsWith(CombatProtocol.AttackVerb + " ", StringComparison.Ordinal) ||
@@ -777,6 +786,7 @@ async Task Serve(TcpClient peer)
                                 if (statsSanitized)
                                     Log($"SANITIZE_STATS char={ch.CharacterId:N} lv={cleanStats.Level} hp={cleanStats.CurrentHp}/{statsSnapshot.MaxHp} sp={cleanStats.CurrentSp}/{statsSnapshot.MaxSp}");
                             }
+                            var inventorySnapshot = store.LoadCharacterInventory(ch.CharacterId);
 
                             if (!world.TryAddPersistentSession(
                                     id,
@@ -790,7 +800,8 @@ async Task Serve(TcpClient peer)
                                     () => sessionStop.Cancel(),
                                     out var entered,
                                     out int worldActive,
-                                    out bool sanitized) ||
+                                    out bool sanitized,
+                                    inventorySnapshot) ||
                                 entered == null)
                             {
                                 Log($"CHAR_IN_USE {id:N} char={ch.CharacterId:N}");
@@ -858,10 +869,19 @@ async Task Serve(TcpClient peer)
                         continue;
                     }
 
+                    if (InventoryProtocol.IsForbiddenClientInventoryMutation(message))
+                    {
+                        Log($"AUTHZ_DENY inv_cmd {id:N} account={authAccount.AccountId:N}");
+                        Send(stream, Unauthorized);
+                        continue;
+                    }
+
                     if (message == State || message == Snapshot || message == Sync ||
                         message == "GET_EXP" || message == StatsProtocol.GetStatsVerb ||
+                        message == InventoryProtocol.GetInventoryVerb ||
                         message == CombatProtocol.CancelAttackVerb ||
                         message == CombatProtocol.RespawnVerb ||
+                        message.StartsWith(InventoryProtocol.PickupVerb + " ", StringComparison.Ordinal) ||
                         message.StartsWith(CombatProtocol.AttackVerb + " ", StringComparison.Ordinal) ||
                         message.StartsWith("MOVE ", StringComparison.Ordinal))
                     {
@@ -929,6 +949,26 @@ async Task Serve(TcpClient peer)
                 {
                     Log($"AUTHZ_DENY loot_cmd {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
                     inWorldPlayer.Enqueue(Unauthorized);
+                    continue;
+                }
+
+                if (InventoryProtocol.IsForbiddenClientInventoryMutation(message))
+                {
+                    Log($"AUTHZ_DENY inv_cmd {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
+                    inWorldPlayer.Enqueue(Unauthorized);
+                    continue;
+                }
+
+                if (message == InventoryProtocol.GetInventoryVerb)
+                {
+                    world.HandleGetInventory(id);
+                    continue;
+                }
+
+                if (message == InventoryProtocol.PickupVerb ||
+                    message.StartsWith(InventoryProtocol.PickupVerb + " ", StringComparison.Ordinal))
+                {
+                    world.HandlePickupLoot(id, message);
                     continue;
                 }
 

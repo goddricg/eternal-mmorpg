@@ -89,6 +89,16 @@ class CombatClient:
         self.target_events = []
         self.loot_spawn_events = []
         self.loot_despawn_events = []
+        self.inventory_capacity = 20
+        self.inventory_rev = 0
+        self.inventory = {}
+        self.inv_snapshot_count = 0
+        self.in_inv = False
+        self.staged_inventory = {}
+        self.staged_inv_cap = 20
+        self.staged_inv_rev = 0
+        self.pickup_ok_events = []
+        self.pickup_err_events = []
         self.send("HELLO 1")
         assert self.readline().startswith("WELCOME ")
 
@@ -191,6 +201,55 @@ class CombatClient:
             self.loot.pop(evt["id"], None)
             if self.in_snap:
                 self.staged_loot.pop(evt["id"], None)
+        elif cmd == "INVENTORY_BEGIN":
+            self.in_inv = True
+            self.staged_inv_cap = int(p[2])
+            self.staged_inv_rev = int(p[3])
+            self.staged_inventory = {}
+        elif cmd == "INVENTORY_ITEM" and self.in_inv:
+            slot_idx = int(p[1])
+            self.staged_inventory[slot_idx] = {
+                "slot": slot_idx,
+                "item": p[2],
+                "qty": int(p[3]),
+                "instance": p[4],
+            }
+        elif cmd == "INVENTORY_END" and self.in_inv:
+            self.in_inv = False
+            self.inventory_capacity = self.staged_inv_cap
+            self.inventory_rev = int(p[2])
+            self.inventory = dict(self.staged_inventory)
+            self.inv_snapshot_count += 1
+        elif cmd == "INVENTORY_DELTA":
+            rev = int(p[2])
+            slot_idx = int(p[3])
+            item_id = p[4]
+            qty = int(p[5])
+            inst_id = p[6]
+            self.inventory_rev = rev
+            if qty <= 0:
+                self.inventory.pop(slot_idx, None)
+            else:
+                self.inventory[slot_idx] = {
+                    "slot": slot_idx,
+                    "item": item_id,
+                    "qty": qty,
+                    "instance": inst_id,
+                }
+        elif cmd == "PICKUP_OK":
+            self.pickup_ok_events.append({
+                "loot_id": p[1],
+                "req_id": p[2],
+                "item": p[3],
+                "qty": int(p[4]),
+                "rev": int(p[5]),
+            })
+        elif cmd == "PICKUP_ERR":
+            self.pickup_err_events.append({
+                "code": p[1],
+                "loot_id": p[2],
+                "req_id": p[3],
+            })
         elif cmd == "CTARGET":
             self.target_events.append({
                 "attacker": int(p[1]), "target": int(p[2]), "gen": int(p[3]), "map": p[4], "tick": int(p[5])

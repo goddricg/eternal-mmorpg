@@ -181,3 +181,35 @@ python -B Tests/phase003.py
 ```
 
 - For SAN interactive 2-client manual QA (`.\Tools\Play-Local.ps1 -Players 2`): log in with two mock characters, cross to `Map_B`, kill `TestMonster_001` with Player A and confirm **both Player A and Player B** see the cyan (`TestMaterial_001`) / amber (`TestMaterial_002`) ground loot sprites with owner countdown (`[Yours 29s]` on A, `[Owner: <Name> 29s]` on B), confirm hitting **31s** switches both screens to `[PUBLIC 14s]`, confirm **45s** expires the loot cleanly for everyone, and verify Q/E 180° orbit plus Click-to-Move / Click-to-Target stay unaffected.
+
+## Phase 007-F — Server-Authoritative Inventory & Atomic Item Pickup
+
+Phase 007-F implements private Character Inventory (`Shared/Inventory.cs`, `Server/Inventory/InventoryPlanner.cs`, `Server/Persistence/InventoryPersistence.cs`, `Server/WorldInventory.cs`), additive SQLite WAL Schema Migration `v6 → v7` (`character_inventory_meta`, `character_inventory`, `loot_claims`, and `world_loot.state IN ('ACTIVE', 'EXPIRED', 'CLAIMED')`), typed TCP v1 sync (`GET_INVENTORY`, `PICKUP`, `INVENTORY_BEGIN/ITEM/END`, `INVENTORY_DELTA`, `PICKUP_OK`, `PICKUP_ERR`, `LDESPAWN CLAIMED`), and a toggleable `4×5` IMGUI Inventory Window (`Client/Assets/InventoryUI.cs`).
+
+- **SAN-Approved Inventory & Pickup Rules (`PROVISIONAL_TEST_VALUE`)**:
+  - **Capacity (`20` Slots Default)**: Configurable via `--inventory-slots <1..200>` without a Weight System.
+  - **Generic Stacking**: Merges stackables into lowest existing partial slots first up to `ItemDefinition.MaxStackSize` (`99` for `TestMaterial_001` & `TestMaterial_002`), overflowing into lowest empty slots (`1` per slot for non-stackables).
+  - **Click-to-Pickup (`1.8` Units Range, Auto-Loot OFF)**: Clicking a ground loot sprite within `1.8` units sends `PICKUP`; clicking farther away automatically walks close and triggers `PICKUP` on arrival. Phase 007-E map-wide visibility, `0–30s` owner protection, `31–45s` public unlock, and `45s` expiration remain unchanged.
+  - **Strict All-or-Nothing `INV_FULL`**: Single `BEGIN IMMEDIATE` transaction rejects `INV_FULL` cleanly without partial stacking or removing ground loot.
+  - **Death Rule**: Zero item loss on Player Death (`Map_A` safe respawn).
+  - **Controls**: Press **`I`** (or click the top-left `Inventory (n/20)` button) to open/close the Inventory Grid with procedural icons, quantities, and hover tooltips.
+
+- With the game server stopped, run C# unit/DB tests, Phase 007-F E2E + Unity `--inv-test` (port `47780`, temp DBs under `Builds/phase007f-test`), and all Phase 003–007-E regressions:
+
+```powershell
+. .\Tools\Enter-Development.ps1
+dotnet run --project Tests/VitalsOrder
+python -B Tests/phase007f.py
+python -B Tests/phase007e.py
+python -B Tests/phase007d.py
+python -B Tests/phase007c.py
+python -B Tests/phase007b.py
+python -B Tests/phase007a.py
+python -B Tests/phase006.py
+python -B Tests/phase005.py
+python -B Tests/phase004.py
+python -B Tests/phase003.py
+```
+
+- For SAN interactive 2-client manual QA (`.\Tools\Play-Local.ps1 -Players 2`): log in with two mock characters, press **`I`** to inspect the `0/20` inventory grid, kill `TestMonster_001` on `Map_B`, confirm non-owner receives `OWNER_PROTECTED` during `0–30s`, test clicking loot from afar (auto-approach + pickup), confirm stack merging on repeated pickups and real-time ground despawn on both windows, test **`Q/E` 180° orbit** with Inventory open, confirm **`0` item loss** on Player Death + Respawn to `Map_A`, and confirm inventory items persist across logout/relogin and server restart.
+

@@ -61,6 +61,16 @@ internal sealed class LootView : IDisposable
     public int RemainingProtectSecondsCeil => IsPublic ? 0 : Mathf.Max(0, Mathf.CeilToInt(protectRemainingSec));
     public int RemainingTotalSecondsCeil => Mathf.Max(0, Mathf.CeilToInt(totalRemainingSec));
 
+    public bool TryGetClickDistance(Camera view, Vector2 screenPos, out float pixelDist)
+    {
+        pixelDist = float.MaxValue;
+        if (disposed || view == null || renderer == null) return false;
+        Vector3 screen = view.WorldToScreenPoint(VisualPosition + Vector3.up * 0.25f);
+        if (screen.z <= 0f) return false;
+        pixelDist = Vector2.Distance(new Vector2(screen.x, screen.y), screenPos);
+        return pixelDist <= 38f;
+    }
+
     public void ApplySnapshotTiming(WorldLootSnapshot snapshot)
     {
         if (disposed || snapshot.EventSeq < LastEventSeq) return;

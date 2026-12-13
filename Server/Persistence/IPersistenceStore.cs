@@ -27,6 +27,17 @@ internal interface IPersistenceStore
     IReadOnlyList<WorldLootRecord> LoadActiveWorldLoot(DateTime utcNow);
     int MarkWorldLootPublic(IReadOnlyList<Guid> lootIds);
     int MarkWorldLootExpired(IReadOnlyList<Guid> lootIds);
+
+    CharacterInventorySnapshot LoadCharacterInventory(Guid characterId);
+    LootClaimResult CommitLootClaim(
+        Guid lootId,
+        string requestId,
+        Guid claimerAccountId,
+        Guid claimerCharacterId,
+        string claimerMapId,
+        DateTime utcNow,
+        Func<string, Eternal.Shared.ItemDefinition?>? itemResolver = null);
+
     void BackupTo(string destinationPath);
     void Checkpoint();
 }
