@@ -214,4 +214,34 @@ with server("ui-restart", run / "unity.db"):
     assert progress(c)[2:] == ["2", "0", "200", "0", "0"]
     c.close()
     print("PASS level and EXP after Unity restart")
+v3 = run / "v3.db"
+shutil.copyfile(run / "unity.db", v3)
+sql("DROP TABLE reward_shares", path=v3)
+sql("DELETE FROM schema_migrations WHERE version=4", path=v3)
+with server("v3", v3):
+    assert sql("SELECT count(*),sum(amount) FROM reward_shares", path=v3) == [(4, 100)]
+    assert sql("SELECT level,exp,current_hp,current_sp FROM character_stats", path=v3) == [(2,0,165,65)]
+    print("PASS v3 receipts and level migrated to v4")
+
+offline = run / "offline.db"
+with server("offline", offline):
+    left, solo = fx.CombatClient("left"), fx.CombatClient("solo")
+    cid = left.register_and_enter("exp_left", "Fixture_105", "LeftExp")
+    solo.register_and_enter("exp_solo", "Fixture_106", "SoloExp")
+    for client in [left, solo]:
+        progress(client)
+        client.cross_to_map_b()
+    attack(left, 100001)
+    left.read_until(lambda s: s.startswith("CDMG ") and s.split()[2] == str(left.entity_id))
+    left.close_abrupt()
+    solo.read_until(lambda s: s.startswith("DESPAWN ") and s.split()[1] == str(left.entity_id))
+    attack(solo, 100001)
+    grant = solo.read_until(lambda s: s.startswith("EXP "))[-1].split()
+    back = fx.CombatClient("back")
+    back.login_and_enter("exp_left", "Fixture_105", cid)
+    share = int(progress(back)[3])
+    assert 0 < share < 25 and share + int(grant[3]) == 25
+    back.close()
+    solo.close()
+    print("PASS disconnected contributor relog", share, grant[3])
 print("PASS 007-D")

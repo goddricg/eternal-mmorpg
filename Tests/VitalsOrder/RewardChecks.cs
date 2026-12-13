@@ -60,6 +60,23 @@ internal static class RewardChecks
         Check(stats.Level == 2 && stats.Exp == 0 && stats.CurrentHp == 165 && stats.CurrentSp == 65);
         Check(store.FindCharacterStats(alt)!.Exp == 0);
         Check(store.CommitReward(kill with { Run = Guid.NewGuid() }).State == new Progress(2, 25));
+        var split = kill with { Run = Guid.NewGuid() };
+        DamageCredit[] contributors = [new(account, id, 96), new(account, alt, 24)];
+        cmd.CommandText = $"UPDATE character_stats SET current_hp=0, exp=95 WHERE character_id='{alt:N}'";
+        cmd.ExecuteNonQuery();
+        cmd.CommandText = $"CREATE TRIGGER fail_second BEFORE UPDATE OF exp ON character_stats WHEN old.character_id='{alt:N}' BEGIN SELECT RAISE(ABORT,'fixture'); END";
+        cmd.ExecuteNonQuery();
+        Reject<PersistenceException>(() => store.CommitShares(split, contributors));
+        Check(store.FindCharacterStats(id)!.Exp == 25 && store.FindCharacterStats(alt)!.Exp == 95);
+        cmd.CommandText = "DROP TRIGGER fail_second";
+        cmd.ExecuteNonQuery();
+        var shares = store.CommitShares(split, contributors);
+        Check(shares[id].Gain == 20 && shares[alt].Gain == 5);
+        Check(store.FindCharacterStats(alt) is { Level: 2, CurrentHp: 0, Exp: 0 });
+        Check(store.CommitShares(split, contributors).Values.All(r => r.Duplicate && r.Gain == 0));
+        store.SaveCharacterStateAndVitals(new(id, "Map_A", 0, 0, 2, 1, 1), now);
+        Check(store.FindCharacterStats(id) is { CurrentHp: 165, CurrentSp: 65, Exp: 45 });
+        Console.WriteLine("PASS 20+5, rollback second recipient, dead level-up, stale refill, split replay");
         Console.WriteLine("PASS ownership, atomic rollback, duplicate/conflict, replay, new run, concurrent autosave, isolation");
     }
 }
