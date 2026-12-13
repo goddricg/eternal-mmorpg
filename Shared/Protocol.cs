@@ -10,14 +10,23 @@ namespace Eternal.Shared
     public static class Protocol
     {
         public const int Version = 1;
+        public const int SyncVersion = 1;
         public const int MaxBytes = 256;
         public const int HandshakeMs = 5000;
         public const int IdleMs = 15000;
+        public const int TickRateHz = 20;
+        public const int TickIntervalMs = 50;
+        public const float MoveSpeed = 5f;
+        public const float MaxSubstep = 0.1f;
         public const string Hello = "HELLO 1";
         public const string Welcome = "WELCOME ";
+        public const string Sync = "SYNC 1";
+        public const string Snapshot = "SNAPSHOT";
+        public const string State = "STATE";
         public const string Ping = "PING", Pong = "PONG", Bye = "BYE";
         public const string Invalid = "ERROR INVALID", WrongVersion = "ERROR VERSION";
         public const string Oversize = "ERROR SIZE", Timeout = "ERROR TIMEOUT";
+        public const string InvalidMove = "ERROR MOVE";
 
         public static IPEndPoint Endpoint(string[] args)
         {

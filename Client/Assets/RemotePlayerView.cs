@@ -1,0 +1,143 @@
+using System;
+using Eternal.Shared;
+using UnityEngine;
+
+// Visual representation and smooth movement interpolator for a single remote player.
+// Strictly server-driven: never receives local input or colliders.
+internal sealed class RemotePlayerView : IDisposable
+{
+    private const float SmoothingRate = 18f;
+    private const float MaxExtrapolationSeconds = 0.15f;
+    private const float SnapDistance = 2.5f;
+
+    public int EntityId { get; }
+    public string Tag { get; private set; }
+    public string MapId { get; }
+    public long LastTick { get; private set; }
+    public Vector3 ServerPosition { get; private set; }
+    public Vector3 ServerTarget { get; private set; }
+    public bool ServerMoving { get; private set; }
+    public Vector3 VisualPosition => renderer != null ? renderer.transform.position : ServerPosition;
+    public float TotalVisualTravel { get; private set; }
+
+    private readonly SpriteRenderer renderer;
+    private readonly Transform shadow;
+    private Vector3 facing = Vector3.back;
+    private float lastUpdateTime;
+    private bool disposed;
+
+    public RemotePlayerView(EntitySnapshot initial, Sprite front, Material shadowMaterial)
+    {
+        EntityId = initial.EntityId;
+        Tag = initial.Tag;
+        MapId = initial.MapId;
+        LastTick = initial.Tick;
+        ServerPosition = new Vector3(initial.X, 0f, initial.Z);
+        ServerTarget = new Vector3(initial.TargetX, 0f, initial.TargetZ);
+        ServerMoving = initial.Moving;
+        lastUpdateTime = Time.unscaledTime;
+
+        var obj = new GameObject($"RemoteTraveler_{EntityId}");
+        renderer = obj.AddComponent<SpriteRenderer>();
+        renderer.sprite = front;
+        renderer.transform.position = ServerPosition;
+
+        var shadowObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        shadowObj.name = $"RemoteShadow_{EntityId}";
+        shadowObj.transform.localScale = new Vector3(0.8f, 0.012f, 0.55f);
+        shadowObj.GetComponent<Renderer>().sharedMaterial = shadowMaterial;
+        shadowObj.GetComponent<Collider>().enabled = false;
+        shadow = shadowObj.transform;
+        shadow.position = ServerPosition;
+
+        if (ServerMoving)
+        {
+            Vector3 dir = ServerTarget - ServerPosition;
+            if (dir.sqrMagnitude > 0.0001f) facing = dir.normalized;
+        }
+    }
+
+    public void ApplyState(EntitySnapshot state)
+    {
+        if (disposed || state.EntityId != EntityId || state.MapId != MapId || state.Tick < LastTick)
+            return;
+
+        if (!string.IsNullOrEmpty(state.Tag))
+            Tag = state.Tag;
+
+        Vector3 nextPos = new Vector3(state.X, 0f, state.Z);
+        Vector3 nextTarget = new Vector3(state.TargetX, 0f, state.TargetZ);
+        Vector3 step = nextPos - ServerPosition;
+
+        if (state.Moving)
+        {
+            Vector3 aim = nextTarget - nextPos;
+            if (aim.sqrMagnitude > 0.0001f) facing = aim.normalized;
+            else if (step.sqrMagnitude > 0.0001f) facing = step.normalized;
+        }
+        else if (step.sqrMagnitude > 0.0001f)
+        {
+            facing = step.normalized;
+        }
+
+        LastTick = state.Tick;
+        ServerPosition = nextPos;
+        ServerTarget = nextTarget;
+        ServerMoving = state.Moving;
+        lastUpdateTime = Time.unscaledTime;
+    }
+
+    public void TickVisual(float dt, Camera view, Sprite front, Sprite back)
+    {
+        if (disposed || renderer == null || view == null) return;
+
+        Vector3 estimated = ServerPosition;
+        if (ServerMoving)
+        {
+            float extrap = Mathf.Clamp(Time.unscaledTime - lastUpdateTime, 0f, MaxExtrapolationSeconds);
+            estimated = Vector3.MoveTowards(ServerPosition, ServerTarget, Protocol.MoveSpeed * extrap);
+        }
+
+        Vector3 current = renderer.transform.position;
+        Vector3 next;
+        float error = Vector3.Distance(current, estimated);
+        if (error > SnapDistance)
+        {
+            next = estimated;
+        }
+        else if (!ServerMoving && error < 0.004f)
+        {
+            next = ServerPosition;
+        }
+        else
+        {
+            float alpha = 1f - Mathf.Exp(-SmoothingRate * Mathf.Max(dt, 0f));
+            next = Vector3.Lerp(current, estimated, alpha);
+        }
+
+        TotalVisualTravel += Vector3.Distance(current, next);
+        renderer.transform.position = next;
+        if (shadow != null) shadow.position = next;
+
+        renderer.transform.rotation = view.transform.rotation;
+        renderer.flipX = Vector3.Dot(facing, view.transform.right) < 0f;
+        renderer.sprite = Vector3.Dot(facing, view.transform.forward) > 0.2f ? back : front;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        if (renderer != null)
+        {
+            renderer.enabled = false;
+            renderer.gameObject.SetActive(false);
+            UnityEngine.Object.Destroy(renderer.gameObject);
+        }
+        if (shadow != null)
+        {
+            shadow.gameObject.SetActive(false);
+            UnityEngine.Object.Destroy(shadow.gameObject);
+        }
+    }
+}
