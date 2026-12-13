@@ -65,7 +65,7 @@ Phase 005 extends TCP v1 with opt-in `SYNC 1` replication while preserving full 
 
       .\Tools\Play-Local.ps1 -Players 2
 
-- Local travelers appear in gold/crimson (`You [E<id>-<short>]`); remote travelers appear in cyan/violet (`E<id>-<short>`), never accept local input, interpolate smoothly, isolate strictly by map (`Map_A` vs `Map_B`), and clear cleanly on map exit, disconnect, timeout, or crash.
+- Each player receives a deterministic visual color palette bound to their server Entity ID (consistent across every client window); your own character is additionally marked with a subtle ground highlight ring and `You [E<id>-<short>]` nameplate, while remote characters (`E<id>-<short>`) never accept local input, interpolate smoothly, isolate strictly by map (`Map_A` vs `Map_B`), and clear cleanly on map exit, disconnect, timeout, or crash.
 - With the game server stopped, run the full automated verification and regression suites:
 
       . .\Tools\Enter-Development.ps1

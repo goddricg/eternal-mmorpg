@@ -356,12 +356,16 @@ try:
         unity_procs.append((role, p, path))
         time.sleep(0.5)
 
+    seen_palettes = {}
     for role, p, path in unity_procs:
         assert p.wait(timeout=60) == 0, f"Unity {role} exited {p.returncode}"
         lines = path.read_text(errors="replace").splitlines()
         assert not any("Exception:" in s for s in lines), f"Unity {role} exception!"
         if role == "A":
-            assert any("MP_TEST A_SEES_B_MAP_A" in s and "localSprites=1 totalSprites=2" in s for s in lines), lines[-20:]
+            match_a = [s for s in lines if "MP_TEST A_SEES_B_MAP_A" in s and "localSprites=1 totalSprites=2" in s]
+            assert match_a, lines[-20:]
+            toks = dict(item.split("=", 1) for item in match_a[0].split() if "=" in item)
+            seen_palettes["A"] = (toks["self"], toks["selfPalette"], toks["peer"], toks["peerPalette"])
             assert any("MP_TEST A_OBSERVED_B_MOVE" in s for s in lines), lines[-20:]
             assert any("MP_TEST A_IN_MAP_B_ISOLATED remotes=0 totalSprites=1" in s for s in lines), lines[-20:]
             assert any("MP_TEST A_SEES_B_MAP_B" in s and "remotes=1 totalSprites=2" in s for s in lines), lines[-20:]
@@ -369,7 +373,10 @@ try:
             assert any("MP_TEST A_OBSERVED_B_DISCONNECT remotes=0 totalSprites=1" in s for s in lines), lines[-20:]
             assert any("MP PASS role=A" in s and "localSprites=1 remotes=1" in s for s in lines), lines[-20:]
         else:
-            assert any("MP_TEST B_SEES_A_MAP_A" in s and "localSprites=1 totalSprites=2" in s for s in lines), lines[-20:]
+            match_b = [s for s in lines if "MP_TEST B_SEES_A_MAP_A" in s and "localSprites=1 totalSprites=2" in s]
+            assert match_b, lines[-20:]
+            toks = dict(item.split("=", 1) for item in match_b[0].split() if "=" in item)
+            seen_palettes["B"] = (toks["self"], toks["selfPalette"], toks["peer"], toks["peerPalette"])
             assert any("MP_TEST B_OBSERVED_A_MOVE" in s for s in lines), lines[-20:]
             assert any("MP_TEST B_OBSERVED_A_LEFT_MAP_A remotes=0 totalSprites=1" in s for s in lines), lines[-20:]
             assert any("MP_TEST B_SEES_A_MAP_B" in s and "remotes=1 totalSprites=2" in s for s in lines), lines[-20:]
@@ -377,6 +384,14 @@ try:
             assert any("MP_TEST B_DISCONNECTED_CLEAN" in s for s in lines), lines[-20:]
             assert any("MP PASS role=B" in s and "localSprites=1 remotes=1" in s for s in lines), lines[-20:]
         print(f"PASS Unity live multiplayer client role={role} pid={p.pid}")
+
+    # Verify deterministic per-player visual identity across both windows:
+    # A's self palette == B's rendered palette for A, B's self palette == A's rendered palette for B, and distinct from each other.
+    a_self, a_pal, a_peer, a_peer_pal = seen_palettes["A"]
+    b_self, b_pal, b_peer, b_peer_pal = seen_palettes["B"]
+    assert a_self == b_peer and b_self == a_peer, seen_palettes
+    assert a_pal == b_peer_pal and b_pal == a_peer_pal and a_pal != b_pal, seen_palettes
+    print(f"PASS per-player visual identity consistent across both clients: {a_self}->palette {a_pal}, {b_self}->palette {b_pal}")
 
 finally:
     for _, p, _ in unity_procs:

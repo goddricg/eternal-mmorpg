@@ -11,6 +11,7 @@ internal sealed class RemotePlayerView : IDisposable
     private const float SnapDistance = 2.5f;
 
     public int EntityId { get; }
+    public int PaletteIndex { get; }
     public string Tag { get; private set; }
     public string MapId { get; }
     public long LastTick { get; private set; }
@@ -29,6 +30,7 @@ internal sealed class RemotePlayerView : IDisposable
     public RemotePlayerView(EntitySnapshot initial, Sprite front, Material shadowMaterial)
     {
         EntityId = initial.EntityId;
+        PaletteIndex = Traveler.PaletteForEntity(initial.EntityId);
         Tag = initial.Tag;
         MapId = initial.MapId;
         LastTick = initial.Tick;

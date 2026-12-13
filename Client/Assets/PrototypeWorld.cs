@@ -15,9 +15,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     private LocalConnection link;
     private Camera view;
     private SpriteRenderer player;
-    private Sprite front, back;
-    private Sprite remoteFront, remoteBack;
-    private Transform floor, pad, marker, shadow;
+    private Sprite[] frontPalettes, backPalettes;
+    private Transform floor, pad, marker, shadow, localRing;
     private Material turf, rim, shadowMat;
     private Map map;
     private int generation = -1;
@@ -90,16 +89,20 @@ public sealed class PrototypeWorld : MonoBehaviour
         inset.localPosition = Vector3.up;
 
         shadow = Shape(PrimitiveType.Cylinder, new Vector3(.8f, .012f, .55f), shadowMat);
+        localRing = Shape(PrimitiveType.Cylinder, new Vector3(1.02f, .006f, .76f), Paint("FFF3B0"));
         marker = Shape(PrimitiveType.Cylinder, new Vector3(.35f, .018f, .35f), Paint("FFF8C3"));
         marker.gameObject.SetActive(false);
 
-        front = Traveler.Create(false, false);
-        back = Traveler.Create(true, false);
-        remoteFront = Traveler.Create(false, true);
-        remoteBack = Traveler.Create(true, true);
+        frontPalettes = new Sprite[Traveler.PaletteCount];
+        backPalettes = new Sprite[Traveler.PaletteCount];
+        for (int i = 0; i < Traveler.PaletteCount; i++)
+        {
+            frontPalettes[i] = Traveler.Create(false, i);
+            backPalettes[i] = Traveler.Create(true, i);
+        }
 
         player = new GameObject("Traveler").AddComponent<SpriteRenderer>();
-        player.sprite = front;
+        player.sprite = frontPalettes[0];
 
         var args = Environment.GetCommandLineArgs();
         worldTesting = Array.IndexOf(args, "--world-test") >= 0;
@@ -116,7 +119,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private void SetVisible(bool value)
     {
         player.enabled = value;
-        foreach (var item in new[] { floor, pad, shadow }) item.gameObject.SetActive(value);
+        foreach (var item in new[] { floor, pad, shadow, localRing }) item.gameObject.SetActive(value);
         marker.gameObject.SetActive(false);
     }
 
@@ -147,6 +150,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         pad.position = new Vector3(map.Gate.X, .02f, map.Gate.Y);
         player.transform.position = arrival;
         shadow.position = arrival;
+        localRing.position = arrival;
         Physics.SyncTransforms();
 
         Debug.Log("World " + WorldProtocol.FormatPos(map.Id, generation, arrival.x, arrival.z));
@@ -313,10 +317,11 @@ public sealed class PrototypeWorld : MonoBehaviour
             existing.ApplyState(state);
             return;
         }
-        var created = new RemotePlayerView(state, remoteFront, shadowMat);
+        int palette = Traveler.PaletteForEntity(state.EntityId);
+        var created = new RemotePlayerView(state, frontPalettes[palette], shadowMat);
         remotes[state.EntityId] = created;
         if (logEvent)
-            Debug.Log($"MP REMOTE_SPAWN {state.EntityId} {state.Tag} {state.MapId} remotes={remotes.Count}");
+            Debug.Log($"MP REMOTE_SPAWN {state.EntityId} {state.Tag} {state.MapId} palette={palette} remotes={remotes.Count}");
     }
 
     private void HandleRemoteUpdate(EntitySnapshot state)
@@ -373,6 +378,7 @@ public sealed class PrototypeWorld : MonoBehaviour
 
         player.transform.position = next;
         shadow.position = next;
+        localRing.position = next;
         if (Vector3.Distance(next, marker.position) < .15f)
             marker.gameObject.SetActive(false);
     }
@@ -384,7 +390,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         view.transform.SetPositionAndRotation(player.transform.position - rotation * Vector3.forward * 18, rotation);
         player.transform.rotation = rotation;
         player.flipX = Vector3.Dot(facing, view.transform.right) < 0;
-        player.sprite = Vector3.Dot(facing, view.transform.forward) > .2f ? back : front;
+        int palette = Traveler.PaletteForEntity(localEntityId);
+        player.sprite = Vector3.Dot(facing, view.transform.forward) > .2f ? backPalettes[palette] : frontPalettes[palette];
     }
 
     private bool SelectGround(Vector2 screen)
@@ -425,7 +432,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         Orbit(yaw + turn * 100 * Time.deltaTime);
 
         foreach (var remote in remotes.Values)
-            remote.TickVisual(Time.deltaTime, view, remoteFront, remoteBack);
+            remote.TickVisual(Time.deltaTime, view, frontPalettes[remote.PaletteIndex], backPalettes[remote.PaletteIndex]);
 
         var mouse = Mouse.current;
         if (mouse != null && mouse.leftButton.wasPressedThisFrame)
@@ -490,7 +497,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 0: // Wait for B to appear in Map_A.
                 if (map == null || map.Id != "Map_A" || remotes.Count != 1) return;
                 mpPeerId = FirstRemote().EntityId;
-                Debug.Log($"MP_TEST A_SEES_B_MAP_A peer={mpPeerId} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                Debug.Log($"MP_TEST A_SEES_B_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForEntity(localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
                 link.Walk("Map_A", generation, new Vector3(-2.5f, 0f, 2.0f));
                 mpStage = 1;
                 mpStageTime = Time.time;
@@ -566,7 +573,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 0: // Wait for A in Map_A and start walking once A is visible.
                 if (map == null || map.Id != "Map_A" || remotes.Count != 1) return;
                 mpPeerId = FirstRemote().EntityId;
-                Debug.Log($"MP_TEST B_SEES_A_MAP_A peer={mpPeerId} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                Debug.Log($"MP_TEST B_SEES_A_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForEntity(localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
                 link.Walk("Map_A", generation, new Vector3(1.5f, 0f, -2.5f));
                 mpStage = 1;
                 break;
