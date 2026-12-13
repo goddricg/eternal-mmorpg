@@ -184,7 +184,8 @@ stop_server(proc_m, out_m)
 
 # Verify v1->v2 migration preserved existing accounts/characters and backfilled villager defaults.
 with contextlib.closing(sqlite3.connect(v1_db)) as conn:
-    assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 2
+    assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 3
+    assert conn.execute("SELECT COUNT(*) FROM schema_migrations WHERE version=2").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 1
     chars = conn.execute("SELECT character_id, name, map_id, pos_x, pos_z FROM characters ORDER BY name").fetchall()
     assert len(chars) == 2 and chars[0][1] == "LegacyHeroA" and chars[0][2] == "Map_B" and abs(chars[0][3] - 1.25) < 0.001

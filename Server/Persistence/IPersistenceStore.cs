@@ -22,6 +22,7 @@ internal interface IPersistenceStore
     CharacterStatsRecord? FindCharacterStats(Guid characterId);
     void SaveCharacterStats(CharacterStatsRecord stats);
 
+    RewardResult CommitReward(KillReward reward);
     void BackupTo(string destinationPath);
     void Checkpoint();
 }

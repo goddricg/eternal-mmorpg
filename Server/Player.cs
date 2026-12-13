@@ -16,6 +16,34 @@ internal sealed class Player : ICombatActor
     public Guid? CharacterId { get; }
     public string Tag { get; }
     public CharacterStatsSnapshot? Stats { get; private set; }
+    public Task PendingRewards { get; set; } = Task.CompletedTask;
+    public long Exp { get; set; }
+    public bool ExpSubscribed { get; set; }
+
+    public void SendProgress(int gain, int levels)
+    {
+        if (Stats == null || !ExpSubscribed) return;
+        int required = Eternal.Server.Persistence.Progress.Required(Stats.Level);
+        Enqueue(FormattableString.Invariant($"EXP {Stats.CharacterId} {Stats.Level} {Exp} {required} {gain} {levels}"));
+    }
+
+    public void ApplyProgress(Eternal.Server.Persistence.RewardResult result)
+    {
+        if (Stats == null) return;
+        Exp = result.State.Exp;
+        var derived = StatCalculator.Compute(Stats.ClassId, result.State.Level, Stats.Base);
+        MaxHp = derived.MaxHp;
+        MaxSp = derived.MaxSp;
+        CurrentHp = Math.Clamp(CurrentHp, 0, MaxHp);
+        CurrentSp = Math.Clamp(CurrentSp, 0, MaxSp);
+        AttackPower = derived.Attack;
+        DefensePower = derived.Defense;
+        Stats = new CharacterStatsSnapshot(Stats.CharacterId, Stats.ClassId, result.State.Level,
+            CurrentHp, CurrentSp, Stats.Base, derived);
+        Enqueue(StatsProtocol.FormatStats(Stats));
+        SendProgress(result.Gain, result.Levels);
+    }
+
     public Map Map { get; private set; }
     public string MapId => Map.Id;
     public int Generation { get; private set; }
