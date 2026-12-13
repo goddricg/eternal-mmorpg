@@ -377,22 +377,32 @@ try:
     assert any("WANDER" in st for st in states_seen.values()), f"Expected WANDER state: {states_seen}"
     assert any("IDLE" in st for st in states_seen.values()), f"Expected IDLE state: {states_seen}"
 
-    # Verify speed stays <= MoveSpeed (2.2 u/s) over wall window (t0 -> now)
+    # Verify speed stays <= MoveSpeed (2.2 u/s) over wall window AND strictly bounded per-simulation-tick displacement!
     elapsed_window = max(0.2, time.perf_counter() - t0)
     total_moved_any = False
+    max_per_tick_step = 0.0
     for mid, pts in samples.items():
         if len(pts) >= 2:
-            path_len = sum(dist2d((pts[i - 1][1], pts[i - 1][2]), (pts[i][1], pts[i][2])) for i in range(1, len(pts)))
+            path_len = 0.0
+            for i in range(1, len(pts)):
+                prev_tick, prev_x, prev_z, _ = pts[i - 1]
+                cur_tick, cur_x, cur_z, _ = pts[i]
+                step_d = dist2d((prev_x, prev_z), (cur_x, cur_z))
+                path_len += step_d
+                max_per_tick_step = max(max_per_tick_step, step_d)
+                # Server MaxTickStepSeconds=0.25 => single step can NEVER exceed 0.55u; adjacent 20Hz ticks <= ~0.11u (+jitter margin).
+                tick_span = max(1, cur_tick - prev_tick)
+                per_tick_limit = min(MOVE_SPEED * 0.25, MOVE_SPEED * 0.05 * tick_span + 0.07) + 1e-3
+                assert step_d <= per_tick_limit, f"Monster {mid} per-tick displacement overshoot: {step_d:.4f}u over {tick_span} tick(s) (limit {per_tick_limit:.4f}u)"
             if path_len > 0.25:
                 total_moved_any = True
             avg_speed = path_len / elapsed_window
             assert avg_speed <= MOVE_SPEED + 0.6, f"Monster {mid} exceeded speed budget: {avg_speed:.2f} u/s"
     assert total_moved_any, f"Expected live monster movement across updates: {samples}"
-    print(f"PASS 6,7,9,10,13: IDLE/WANDER FSM, bounded speed <= {MOVE_SPEED} u/s, Map_B bounds & Map_A isolation verified")
+    print(f"PASS 6,7,9,10,13: IDLE/WANDER FSM, per-tick displacement <= {max_per_tick_step:.4f}u (speed <= {MOVE_SPEED} u/s), Map_B bounds & Map_A isolation verified")
 
-    # 8 & 10b. RETURN state + invalid boundary rejection!
+    # 8 & 10b. RETURN state + gate-avoidance steering + zero-teleport per-tick displacement + invalid boundary rejection!
     target_mid = monster_ids[0]
-    before_pos = (c_b.monsters[target_mid]["x"], c_b.monsters[target_mid]["z"])
     # Out-of-bounds and gate pushes MUST be rejected cleanly.
     proc.stdin.write(f"mpush {target_mid} 99.0 99.0\nmpush {target_mid} -5.5 0.0\n".encode("ascii"))
     proc.stdin.flush()
@@ -400,22 +410,33 @@ try:
     c_b.drain_for(0.15)
     assert_valid_map_b_point(c_b.monsters[target_mid]["x"], c_b.monsters[target_mid]["z"], "after invalid push")
 
-    # Valid displacement inside Map_B but well outside WanderRadius (dist from (1.5, 2.0) to (-2.8, 3.8) = 4.66 > 2.8)
-    proc.stdin.write(f"mpush {target_mid} -2.8 3.8\n".encode("ascii"))
+    # Displace directly behind Map_B gate (-5.5, 0) at (-6.5, -0.4) so direct line to (1.5, 2.0) slices straight through the gate!
+    proc.stdin.write(f"mpush {target_mid} -6.5 -0.4\n".encode("ascii"))
     proc.stdin.flush()
-    ret_lines = c_b.read_until(
+    ret_start_lines = c_b.read_until(
         lambda s: s.startswith(f"MUPDATE {target_mid} Map_B ") and s.split()[9] == "RETURN",
         timeout=3.0,
     )
-    # Wait until it walks back to spawn home and switches back to IDLE!
+    ret_first = parse_mupdate(ret_start_lines[-1])
+    assert_valid_map_b_point(ret_first["x"], ret_first["z"], "return start")
+    # Wait until it walks smoothly around the gate back to spawn home and switches back to IDLE!
     back_lines = c_b.read_until(
         lambda s: s.startswith(f"MUPDATE {target_mid} Map_B ") and s.split()[9] == "IDLE",
-        timeout=6.0,
+        timeout=10.0,
     )
-    final_ret = parse_mupdate(back_lines[-1])
+    ret_frames = [ret_first] + [parse_mupdate(s) for s in back_lines if s.startswith(f"MUPDATE {target_mid} Map_B ")]
+    assert len(ret_frames) >= 15, f"Expected continuous walking RETURN frames around gate, got {len(ret_frames)}"
+    max_ret_step = 0.0
+    for i in range(1, len(ret_frames)):
+        prev_f, cur_f = ret_frames[i - 1], ret_frames[i]
+        assert_valid_map_b_point(cur_f["x"], cur_f["z"], f"return frame {i}")
+        step_d = dist2d((prev_f["x"], prev_f["z"]), (cur_f["x"], cur_f["z"]))
+        max_ret_step = max(max_ret_step, step_d)
+        assert step_d <= MOVE_SPEED * 0.25 + 1e-3, f"RETURN teleport/overshoot detected: {step_d:.4f}u at frame {i}"
+    final_ret = ret_frames[-1]
     home_center = nearest_spawn_center((final_ret["x"], final_ret["z"]))
     assert dist2d((final_ret["x"], final_ret["z"]), home_center) <= SPAWN_RADIUS + 0.4, (final_ret, home_center)
-    print(f"PASS 8 & 10b: RETURN state walked monster #{target_mid} home to ({final_ret['x']:.2f}, {final_ret['z']:.2f}) & rejected OOB/gate pushes")
+    print(f"PASS 8 & 10b: RETURN steered around gate cleanly ({len(ret_frames)} frames, max_step={max_ret_step:.4f}u, zero teleport) home to ({final_ret['x']:.2f}, {final_ret['z']:.2f})")
 
     # 11 & 12. Bring Client A into Map_B -> Both A and B see identical monsters & live movement!
     c_a.cross_gate_to("Map_B", 1)

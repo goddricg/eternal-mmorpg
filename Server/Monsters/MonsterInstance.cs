@@ -120,62 +120,55 @@ internal sealed class MonsterInstance
                 break;
 
             case MonsterAiState.Wander:
-                if (!AdvanceTowardTarget(dt, enforceWanderRadius: true))
+                if (!AdvanceTowardTarget(dt, enforceWanderRadius: true, allowGateDetour: false))
                 {
                     EnterIdle(nextIdleSeconds());
                 }
                 else if (Vector2.Distance(CurrentPosition, MovementTarget) <= ArrivalEpsilon)
                 {
-                    CurrentPosition = MovementTarget;
                     EnterIdle(nextIdleSeconds());
                 }
                 break;
 
             case MonsterAiState.Return:
                 MovementTarget = SpawnPosition;
-                if (!AdvanceTowardTarget(dt, enforceWanderRadius: false))
-                {
-                    // Fallback: stay inside valid map and snap only if genuinely wedged against gate.
-                    if (Map.SafeSpawn(SpawnPosition))
-                        CurrentPosition = SpawnPosition;
+                AdvanceTowardTarget(dt, enforceWanderRadius: false, allowGateDetour: true);
+                float returnTolerance = Math.Max(0.15f, SpawnConfig.SpawnRadius * 0.5f);
+                if (Vector2.Distance(CurrentPosition, SpawnPosition) <= returnTolerance)
                     EnterIdle(nextIdleSeconds());
-                }
-                else
-                {
-                    float returnTolerance = Math.Max(0.15f, SpawnConfig.SpawnRadius * 0.5f);
-                    if (Vector2.Distance(CurrentPosition, SpawnPosition) <= returnTolerance)
-                        EnterIdle(nextIdleSeconds());
-                }
                 break;
         }
     }
 
-    private bool AdvanceTowardTarget(float dt, bool enforceWanderRadius)
+    private bool AdvanceTowardTarget(float dt, bool enforceWanderRadius, bool allowGateDetour)
     {
         if (!IsValidCoordinate(MovementTarget)) return false;
         float budget = dt * Definition.MoveSpeed;
         if (!WorldProtocol.IsFinite(budget) || budget <= 0f) return false;
 
-        while (budget > 0f)
+        while (budget > 1e-5f)
         {
             Vector2 delta = MovementTarget - CurrentPosition;
             float dist = delta.Length();
-            if (dist <= ArrivalEpsilon)
-            {
-                if (IsValidWalkPoint(MovementTarget) &&
-                    (!enforceWanderRadius || Vector2.Distance(MovementTarget, SpawnPosition) <= SpawnConfig.WanderRadius + WanderLeashTolerance))
-                {
-                    CurrentPosition = MovementTarget;
-                    return true;
-                }
-                return false;
-            }
+            if (dist <= 1e-5f)
+                return true;
 
             float step = Math.Min(Protocol.MaxSubstep, Math.Min(budget, dist));
-            Vector2 candidate = CurrentPosition + (delta / dist) * step;
-            if (!IsValidWalkPoint(candidate))
-                return false;
-            if (enforceWanderRadius && Vector2.Distance(candidate, SpawnPosition) > SpawnConfig.WanderRadius + WanderLeashTolerance)
+            Vector2 candidate = dist <= step
+                ? MovementTarget
+                : CurrentPosition + (delta / dist) * step;
+
+            bool candidateOk = IsValidWalkPoint(candidate) &&
+                (!enforceWanderRadius || Vector2.Distance(candidate, SpawnPosition) <= SpawnConfig.WanderRadius + WanderLeashTolerance);
+
+            if (!candidateOk && allowGateDetour)
+            {
+                if (!TryFindGateDetourCandidate(step, out candidate))
+                    return false;
+                candidateOk = true;
+            }
+
+            if (!candidateOk)
                 return false;
 
             CurrentPosition = candidate;
@@ -183,6 +176,45 @@ internal sealed class MonsterInstance
         }
 
         return true;
+    }
+
+    // Navigates smoothly around the circular map gate while preserving exact per-tick step <= movement budget.
+    private bool TryFindGateDetourCandidate(float step, out Vector2 bestCandidate)
+    {
+        bestCandidate = CurrentPosition;
+        Vector2 toGate = CurrentPosition - Map.Gate;
+        Vector2 radial = toGate.LengthSquared() > 1e-6f ? Vector2.Normalize(toGate) : Vector2.UnitY;
+        Vector2 tangentPos = new Vector2(-radial.Y, radial.X);
+        Vector2 tangentNeg = new Vector2(radial.Y, -radial.X);
+
+        // Deterministic priority: blend slight outward clearance with gate tangents so monster clears the rim cleanly.
+        Vector2[] dirs =
+        {
+            Vector2.Normalize(tangentPos + radial * 0.15f),
+            Vector2.Normalize(tangentNeg + radial * 0.15f),
+            tangentPos,
+            tangentNeg,
+            Vector2.Normalize(tangentPos + radial * 0.55f),
+            Vector2.Normalize(tangentNeg + radial * 0.55f),
+            radial
+        };
+
+        float bestScore = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            Vector2 candidate = CurrentPosition + dirs[i] * step;
+            if (!IsValidWalkPoint(candidate)) continue;
+            // Score prefers points closer to MovementTarget; tiny tie-breaker on index keeps side choice deterministic.
+            float score = Vector2.Distance(candidate, MovementTarget) + i * 0.002f;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestCandidate = candidate;
+                found = true;
+            }
+        }
+        return found;
     }
 
     public bool IsValidWalkPoint(Vector2 point) =>

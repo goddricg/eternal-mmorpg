@@ -237,5 +237,10 @@ The documentation and Unity template asset notice are on the separate `phase/004
   - Title: `Phase 007-B: Monster & AI Foundation (Draft)`
   - Branches: `main` (`6470cb0321e7f464fc9b87f72eb3691853deb46a`) ← `feature/007b-monster-ai`
   - Status: `open`, `draft=true`, `merged=false`
+- **Mew Code Review Fix (`Server/Monsters/MonsterInstance.cs`, `Tests/phase007b.py`)**:
+  - Removed the `RETURN`-state gate-wedge fallback snap to `SpawnPosition` and replaced it with deterministic tangent detour steering (`TryFindGateDetourCandidate`) around `Map.Gate` while preserving `step <= budget` (`dt * MoveSpeed`) on every tick.
+  - Removed `ArrivalEpsilon` movement-budget overshoot snaps in `AdvanceTowardTarget()` and `StepAi()` so every substep strictly satisfies `step <= Math.Min(MaxSubstep, Math.Min(budget, dist))`.
+  - Added per-simulation-tick displacement assertions during both `WANDER` (`max_step = 0.1390 u`) and gate-avoiding `RETURN` from `(-6.5, -0.4)` behind `Map_B` gate to `(1.23, 1.76)` (`78` continuous frames, `max_step = 0.1401 u`, zero teleport, zero gate entry).
+  - Re-verified `Tools/Publish-Server.ps1` (0 err/0 warn), `Tests/phase007b.py` PASS, `Tests/phase007a.py` PASS, `Tests/phase006.py` PASS, and `Tests/phase005.py` PASS (PIDs `9500`/`1596`).
 - **Next Authorized Action**:
   - Mew reviews Draft PR #5 (<https://github.com/goddricg/eternal-mmorpg/pull/5>; Automated QA 20/20 PASS + SAN Manual QA 5/5 PASS) and await explicit SAN approval before merging PR #5 into `main`. Stop at Phase 007-B; do NOT start Phase 007-C (Combat System) until SAN grants explicit approval.
