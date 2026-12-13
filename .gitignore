@@ -35,3 +35,12 @@
 .DS_Store
 Thumbs.db
 /Client/Assets/Eternal.Shared.dll
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+/Data/
+/Backups/
