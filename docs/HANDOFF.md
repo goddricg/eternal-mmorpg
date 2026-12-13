@@ -148,5 +148,12 @@ The documentation and Unity template asset notice are on the separate `phase/004
 - **Known Issues / Scope Notes**:
   - Loopback-only (`127.0.0.1`) with mock test accounts in Phase 006; TLS 1.3 (`SslStream`) required before any non-loopback or public server exposure (recorded in `docs/ADR-002.md`).
   - Interactive manual QA by SAN (`.\Tools\Play-Local.ps1 -Players 2`) and code review by Mew / SAN pending before merging Draft PR #3.
+- **SAN Manual QA — PASS (2026-12-13 16:49 +07:00)**:
+  - SAN interactively tested two live Windows client windows (`Eternal` PIDs 1824/37784, `EternalServer` PID 44016) and confirmed distinct per-character visual identity bound to each character across both windows and exact saved-position restoration after Logout → Relogin.
+- **Draft Pull Request #3 (Open & Verified)**:
+  - URL: <https://github.com/goddricg/eternal-mmorpg/pull/3>
+  - Title: `Phase 006: Account, Character & Persistence Foundation (Draft)`
+  - Branches: `main` (`635951e6`) ← `feature/006-account-character-persistence`
+  - Status: `open`, `draft=true`, `merged=false`
 - **Next Authorized Action**:
-  - SAN tests Login/Register/Character Select/Multiplayer/Logout/Server-Restart interactively (`.\Tools\Play-Local.ps1 -Players 2`), Mew reviews Draft PR #3, and await explicit SAN approval to merge into `main`. Do not start Phase 007 until SAN approves.
+  - Mew (ChatGPT / Mew Dot) reviews Draft PR #3 (<https://github.com/goddricg/eternal-mmorpg/pull/3>) and await explicit SAN approval to merge PR #3 into `main`. Do not start Phase 007 until SAN approves.
