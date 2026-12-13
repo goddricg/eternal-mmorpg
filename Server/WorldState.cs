@@ -82,6 +82,7 @@ internal sealed class WorldState
         string savedMapId,
         float savedX,
         float savedZ,
+        CharacterStatsSnapshot stats,
         Action disconnectSlowPeer,
         out Player? player,
         out int activeCount,
@@ -105,7 +106,7 @@ internal sealed class WorldState
                 log($"SANITIZE_SPAWN char={characterId:N} raw={savedMapId}({savedX:F4},{savedZ:F4}) -> {map.Id}({pos.X:F4},{pos.Y:F4})");
 
             int entityId = ++nextEntityId;
-            player = new Player(entityId, sessionId, disconnectSlowPeer, map, pos, characterName, accountId, characterId)
+            player = new Player(entityId, sessionId, disconnectSlowPeer, map, pos, characterName, accountId, characterId, stats)
             {
                 SyncEnabled = true
             };
@@ -124,6 +125,7 @@ internal sealed class WorldState
             }
 
             player.Enqueue(AccountProtocol.FormatWorldEntered(entityId, characterId, characterName, map.Id, pos.X, pos.Y));
+            player.Enqueue(StatsProtocol.FormatStats(stats));
             EnqueueFullSnapshotLocked(player, tick);
             player.MarkBroadcasted();
             activeCount = bySession.Count;

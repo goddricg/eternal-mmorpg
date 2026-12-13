@@ -1,12 +1,13 @@
 using System.Globalization;
+using Eternal.Shared;
 using Microsoft.Data.Sqlite;
 
 namespace Eternal.Server.Persistence;
 
-// SQLite (WAL mode) implementation of IPersistenceStore per ADR-002.
+// SQLite (WAL mode) implementation of IPersistenceStore per ADR-002 and ADR-003.
 internal sealed class SqlitePersistenceStore : IPersistenceStore
 {
-    public const int LatestSchemaVersion = 1;
+    public const int LatestSchemaVersion = 2;
 
     private readonly object dbLock = new();
     private readonly string dbPath;
@@ -88,6 +89,70 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
                     insert.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
                     insert.ExecuteNonQuery();
                     current = 1;
+                }
+
+                if (current < 2)
+                {
+                    var starter = CharacterClassCatalog.VillagerStarterStats;
+                    var derived = StatCalculator.Compute(CharacterClassCatalog.VillagerId, StatCalculator.MinLevel, starter);
+                    ExecuteNonQuery(conn, tx,
+                        """
+                        CREATE TABLE IF NOT EXISTS character_stats (
+                            character_id TEXT PRIMARY KEY,
+                            class_id TEXT NOT NULL,
+                            level INTEGER NOT NULL,
+                            exp INTEGER NOT NULL,
+                            stat_str INTEGER NOT NULL,
+                            stat_agi INTEGER NOT NULL,
+                            stat_vit INTEGER NOT NULL,
+                            stat_int INTEGER NOT NULL,
+                            stat_dex INTEGER NOT NULL,
+                            stat_luk INTEGER NOT NULL,
+                            current_hp INTEGER NOT NULL,
+                            current_sp INTEGER NOT NULL,
+                            updated_utc TEXT NOT NULL,
+                            FOREIGN KEY (character_id) REFERENCES characters(character_id) ON DELETE CASCADE
+                        );
+                        """);
+
+                    using (var backfill = conn.CreateCommand())
+                    {
+                        backfill.Transaction = tx;
+                        backfill.CommandText =
+                            """
+                            INSERT OR IGNORE INTO character_stats (
+                                character_id, class_id, level, exp,
+                                stat_str, stat_agi, stat_vit, stat_int, stat_dex, stat_luk,
+                                current_hp, current_sp, updated_utc
+                            )
+                            SELECT character_id, $cls, $lv, 0,
+                                   $str, $agi, $vit, $int, $dex, $luk,
+                                   $hp, $sp, created_utc
+                            FROM characters;
+                            """;
+                        backfill.Parameters.AddWithValue("$cls", CharacterClassCatalog.VillagerId);
+                        backfill.Parameters.AddWithValue("$lv", StatCalculator.MinLevel);
+                        backfill.Parameters.AddWithValue("$str", starter.Str);
+                        backfill.Parameters.AddWithValue("$agi", starter.Agi);
+                        backfill.Parameters.AddWithValue("$vit", starter.Vit);
+                        backfill.Parameters.AddWithValue("$int", starter.Int);
+                        backfill.Parameters.AddWithValue("$dex", starter.Dex);
+                        backfill.Parameters.AddWithValue("$luk", starter.Luk);
+                        backfill.Parameters.AddWithValue("$hp", derived.MaxHp);
+                        backfill.Parameters.AddWithValue("$sp", derived.MaxSp);
+                        backfill.ExecuteNonQuery();
+                    }
+
+                    using (var insertV2 = conn.CreateCommand())
+                    {
+                        insertV2.Transaction = tx;
+                        insertV2.CommandText = "INSERT INTO schema_migrations (version, description, applied_utc) VALUES ($v, $d, $t);";
+                        insertV2.Parameters.AddWithValue("$v", 2);
+                        insertV2.Parameters.AddWithValue("$d", "Add character_stats table and backfill villager defaults");
+                        insertV2.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                        insertV2.ExecuteNonQuery();
+                    }
+                    current = 2;
                 }
 
                 tx.Commit();
@@ -286,6 +351,35 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
                     insert.ExecuteNonQuery();
                 }
 
+                var starter = CharacterClassCatalog.VillagerStarterStats;
+                var derived = StatCalculator.Compute(CharacterClassCatalog.VillagerId, StatCalculator.MinLevel, starter);
+                using (var insertStats = conn.CreateCommand())
+                {
+                    insertStats.Transaction = tx;
+                    insertStats.CommandText =
+                        """
+                        INSERT INTO character_stats (
+                            character_id, class_id, level, exp,
+                            stat_str, stat_agi, stat_vit, stat_int, stat_dex, stat_luk,
+                            current_hp, current_sp, updated_utc
+                        )
+                        VALUES ($cid, $cls, $lv, 0, $str, $agi, $vit, $int, $dex, $luk, $hp, $sp, $u);
+                        """;
+                    insertStats.Parameters.AddWithValue("$cid", characterId.ToString("N"));
+                    insertStats.Parameters.AddWithValue("$cls", CharacterClassCatalog.VillagerId);
+                    insertStats.Parameters.AddWithValue("$lv", StatCalculator.MinLevel);
+                    insertStats.Parameters.AddWithValue("$str", starter.Str);
+                    insertStats.Parameters.AddWithValue("$agi", starter.Agi);
+                    insertStats.Parameters.AddWithValue("$vit", starter.Vit);
+                    insertStats.Parameters.AddWithValue("$int", starter.Int);
+                    insertStats.Parameters.AddWithValue("$dex", starter.Dex);
+                    insertStats.Parameters.AddWithValue("$luk", starter.Luk);
+                    insertStats.Parameters.AddWithValue("$hp", derived.MaxHp);
+                    insertStats.Parameters.AddWithValue("$sp", derived.MaxSp);
+                    insertStats.Parameters.AddWithValue("$u", created);
+                    insertStats.ExecuteNonQuery();
+                }
+
                 tx.Commit();
                 return new CharacterRecord(characterId, accountId, name, utcNow, null, mapId, posX, posZ);
             }
@@ -380,6 +474,103 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
             {
                 throw new PersistenceException($"SaveCharactersBatch failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public CharacterStatsRecord? FindCharacterStats(Guid characterId)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText =
+                    """
+                    SELECT character_id, class_id, level, exp,
+                           stat_str, stat_agi, stat_vit, stat_int, stat_dex, stat_luk,
+                           current_hp, current_sp, updated_utc
+                    FROM character_stats
+                    WHERE character_id = $id
+                    LIMIT 1;
+                    """;
+                cmd.Parameters.AddWithValue("$id", characterId.ToString("N"));
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) return null;
+                return new CharacterStatsRecord(
+                    Guid.ParseExact(r.GetString(0), "N"),
+                    r.GetString(1),
+                    r.GetInt32(2),
+                    r.GetInt64(3),
+                    r.GetInt32(4),
+                    r.GetInt32(5),
+                    r.GetInt32(6),
+                    r.GetInt32(7),
+                    r.GetInt32(8),
+                    r.GetInt32(9),
+                    r.GetInt32(10),
+                    r.GetInt32(11),
+                    DateTime.Parse(r.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"FindCharacterStats failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public void SaveCharacterStats(CharacterStatsRecord stats)
+    {
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText =
+                    """
+                    INSERT INTO character_stats (
+                        character_id, class_id, level, exp,
+                        stat_str, stat_agi, stat_vit, stat_int, stat_dex, stat_luk,
+                        current_hp, current_sp, updated_utc
+                    )
+                    VALUES ($cid, $cls, $lv, $exp, $str, $agi, $vit, $int, $dex, $luk, $hp, $sp, $u)
+                    ON CONFLICT(character_id) DO UPDATE SET
+                        class_id = excluded.class_id,
+                        level = excluded.level,
+                        exp = excluded.exp,
+                        stat_str = excluded.stat_str,
+                        stat_agi = excluded.stat_agi,
+                        stat_vit = excluded.stat_vit,
+                        stat_int = excluded.stat_int,
+                        stat_dex = excluded.stat_dex,
+                        stat_luk = excluded.stat_luk,
+                        current_hp = excluded.current_hp,
+                        current_sp = excluded.current_sp,
+                        updated_utc = excluded.updated_utc;
+                    """;
+                cmd.Parameters.AddWithValue("$cid", stats.CharacterId.ToString("N"));
+                cmd.Parameters.AddWithValue("$cls", stats.ClassId);
+                cmd.Parameters.AddWithValue("$lv", stats.Level);
+                cmd.Parameters.AddWithValue("$exp", stats.Exp);
+                cmd.Parameters.AddWithValue("$str", stats.Str);
+                cmd.Parameters.AddWithValue("$agi", stats.Agi);
+                cmd.Parameters.AddWithValue("$vit", stats.Vit);
+                cmd.Parameters.AddWithValue("$int", stats.Int);
+                cmd.Parameters.AddWithValue("$dex", stats.Dex);
+                cmd.Parameters.AddWithValue("$luk", stats.Luk);
+                cmd.Parameters.AddWithValue("$hp", stats.CurrentHp);
+                cmd.Parameters.AddWithValue("$sp", stats.CurrentSp);
+                cmd.Parameters.AddWithValue("$u", stats.UpdatedUtc.ToString("O", CultureInfo.InvariantCulture));
+                cmd.ExecuteNonQuery();
+                tx.Commit();
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"SaveCharacterStats failed: {ex.Message}", PersistenceConflict.None, ex);
             }
         }
     }

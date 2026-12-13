@@ -11,6 +11,7 @@ internal sealed class Player
     public Guid? AccountId { get; }
     public Guid? CharacterId { get; }
     public string Tag { get; }
+    public CharacterStatsSnapshot? Stats { get; private set; }
     public Map Map { get; private set; }
     public int Generation { get; private set; }
     public Vector2 Position { get; private set; }
@@ -45,12 +46,14 @@ internal sealed class Player
         Vector2? initialPosition = null,
         string? customTag = null,
         Guid? accountId = null,
-        Guid? characterId = null)
+        Guid? characterId = null,
+        CharacterStatsSnapshot? initialStats = null)
     {
         EntityId = entityId;
         SessionId = sessionId;
         AccountId = accountId;
         CharacterId = characterId;
+        Stats = initialStats;
         Tag = string.IsNullOrEmpty(customTag) ? WorldProtocol.FormatTag(entityId, sessionId) : customTag;
         this.disconnectSlowPeer = disconnectSlowPeer;
         Map = initialMap ?? Map.All["Map_A"];

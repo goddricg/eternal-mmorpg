@@ -30,6 +30,7 @@ namespace Eternal.Shared
         public const string AuthRequired = "ERROR AUTH";
         public const string NotInWorld = "ERROR NOT_IN_WORLD";
         public const string StorageError = "ERROR STORAGE";
+        public const string Unauthorized = "ERROR UNAUTHORIZED";
 
         public static IPEndPoint Endpoint(string[] args)
         {
