@@ -10,6 +10,7 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
     public const int LatestSchemaVersion = 2;
 
     private readonly object dbLock = new();
+    private readonly Dictionary<Guid, long> committedVitals = new();
     private readonly string dbPath;
     private readonly string connectionString;
 
@@ -513,14 +514,20 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
                 var pU = statsCmd.Parameters.Add("$u", SqliteType.Text);
                 var pSid = statsCmd.Parameters.Add("$id", SqliteType.Text);
 
+                var written = new Dictionary<Guid, long>();
                 foreach (var u in updates)
                 {
+                    if (written.GetValueOrDefault(u.CharacterId, committedVitals.GetValueOrDefault(u.CharacterId)) >= u.Sequence)
+                        continue;
                     string idStr = u.CharacterId.ToString("N");
                     pMap.Value = u.MapId;
                     pX.Value = (double)u.PosX;
                     pZ.Value = (double)u.PosZ;
                     pId.Value = idStr;
                     int rows = charCmd.ExecuteNonQuery();
+                    if (rows != 1)
+                        throw new PersistenceException("Missing character during vitals save.");
+                    written[u.CharacterId] = u.Sequence;
                     total += rows;
 
                     if (rows == 1 && u.CurrentHp.HasValue && u.CurrentSp.HasValue)
@@ -529,11 +536,14 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
                         pSp.Value = u.CurrentSp.Value;
                         pU.Value = updatedIso;
                         pSid.Value = idStr;
-                        statsCmd.ExecuteNonQuery();
+                        if (statsCmd.ExecuteNonQuery() != 1)
+                            throw new PersistenceException("Missing stats during vitals save.");
                     }
                 }
 
                 tx.Commit();
+                foreach (var (id, sequence) in written)
+                    committedVitals[id] = sequence;
                 return total;
             }
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)

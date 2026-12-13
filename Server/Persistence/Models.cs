@@ -38,7 +38,12 @@ internal readonly record struct CharacterPersistenceSnapshot(
     float PosX,
     float PosZ,
     int? CurrentHp,
-    int? CurrentSp);
+    int? CurrentSp)
+{
+    // Snapshots are captured under the world lock. Only this process can have pending writes.
+    private static long nextSequence;
+    public long Sequence { get; } = Interlocked.Increment(ref nextSequence);
+}
 
 internal enum PersistenceConflict
 {

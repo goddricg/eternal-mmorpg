@@ -13,6 +13,7 @@ internal sealed class WorldState
     private readonly Dictionary<Guid, Player> bySession = new();
     private readonly Dictionary<int, Player> byEntityId = new();
     private readonly HashSet<Guid> lockedCharacters = new();
+    private readonly HashSet<Guid> respawning = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Action<string> log;
     private readonly Action<CharacterPersistenceSnapshot>? onImmediatePersist;
@@ -252,7 +253,8 @@ internal sealed class WorldState
             foreach (var player in bySession.Values)
             {
                 if (!player.CharacterId.HasValue) continue;
-                if (dirtyOnly && !player.NeedsPersistence) continue;
+                // Do not capture the old dead state while the safe-point write is in flight.
+                if (respawning.Contains(player.SessionId) || (dirtyOnly && !player.NeedsPersistence)) continue;
                 result.Add(new CharacterPersistenceSnapshot(
                     player.CharacterId.Value,
                     player.Map.Id,
@@ -276,7 +278,11 @@ internal sealed class WorldState
                 {
                     if (player.CharacterId == item.CharacterId)
                     {
-                        player.MarkPersisted(item.MapId, new Vector2(item.PosX, item.PosZ), item.CurrentHp, item.CurrentSp);
+                        if (item.Sequence > player.LastPersistedSequence)
+                        {
+                            player.LastPersistedSequence = item.Sequence;
+                            player.MarkPersisted(item.MapId, new Vector2(item.PosX, item.PosZ), item.CurrentHp, item.CurrentSp);
+                        }
                         break;
                     }
                 }
@@ -580,7 +586,7 @@ internal sealed class WorldState
                 DispatchImmediatePersistence(persistAfterLock);
                 return false;
             }
-            if (!player.IsDead)
+            if (!player.IsDead || !respawning.Add(sessionId))
             {
                 player.Enqueue(CombatProtocol.FormatCombatErr(CombatProtocol.ErrNotDead));
                 DispatchImmediatePersistence(persistAfterLock);
@@ -609,6 +615,7 @@ internal sealed class WorldState
             storageFailed = true;
             lock (gate)
             {
+                respawning.Remove(sessionId);
                 if (bySession.TryGetValue(sessionId, out var p))
                     p.Enqueue(Protocol.StorageError);
             }
@@ -617,12 +624,14 @@ internal sealed class WorldState
 
         lock (gate)
         {
+            respawning.Remove(sessionId);
             if (!bySession.TryGetValue(sessionId, out var player) || !player.IsDead)
                 return false;
 
             var oldMap = player.Map;
             var safeMap = Map.All[CombatConstants.RespawnMapId];
             player.ApplyRespawn(safeMap, safeMap.Spawn);
+            if (plannedSnapshot.HasValue) player.LastPersistedSequence = plannedSnapshot.Value.Sequence;
             player.MarkPersisted(safeMap.Id, safeMap.Spawn, player.CurrentHp, player.CurrentSp);
             monsters.NotifyPlayerUnavailable(player.EntityId);
 

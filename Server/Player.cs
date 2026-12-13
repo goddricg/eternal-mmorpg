@@ -48,6 +48,7 @@ internal sealed class Player : ICombatActor
     private int lastSentGeneration;
 
     private string lastPersistedMapId;
+    public long LastPersistedSequence { get; set; }
     private Vector2 lastPersistedPosition;
     private int lastPersistedHp;
     private int lastPersistedSp;
