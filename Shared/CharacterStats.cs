@@ -166,7 +166,7 @@ namespace Eternal.Shared
             if (p.Length != 16 || p[0] != StatsPrefix) return false;
             if (!Guid.TryParseExact(p[1], "N", out _) ||
                 !CharacterClassCatalog.IsValid(p[2]) ||
-                !TryNonNeg(p[3], out int lv) || lv < StatCalculator.MinLevel ||
+                !TryNonNeg(p[3], out int lv) || lv < StatCalculator.MinLevel || lv > StatCalculator.MaxLevel ||
                 !TryNonNeg(p[4], out int curHp) ||
                 !TryNonNeg(p[5], out int maxHp) || maxHp < 1 || curHp > maxHp ||
                 !TryNonNeg(p[6], out int curSp) ||

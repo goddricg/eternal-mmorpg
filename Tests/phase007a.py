@@ -297,7 +297,7 @@ try:
     u1.send("LEAVE_WORLD")
     u1.read_until(lambda s: s == "WORLD_LEFT")
 
-    # 3. Corrupted class/level/base-stat clamping
+    # 3. Corrupted class/level/base-stat clamping (both below MinLevel and above MaxLevel)
     with contextlib.closing(sqlite3.connect(db)) as conn:
         conn.execute(
             "UPDATE character_stats SET class_id = 'invalid_cls', level = 0, exp = -50, stat_str = 0, stat_vit = 5000, current_hp = 50000 WHERE character_id = ?",
@@ -311,7 +311,24 @@ try:
     assert st_san["max_hp"] == 100 + 999 * 10 and st_san["hp"] == st_san["max_hp"], st_san
     u2.send("LEAVE_WORLD")
     u2.read_until(lambda s: s == "WORLD_LEFT")
-    print("PASS 3 & 5: server-side stat validation and HP/SP min/max boundary clamping verified")
+
+    # 3b. Level upper-boundary clamping (level > StatCalculator.MaxLevel=99 -> clamped to 99)
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "UPDATE character_stats SET level = 500, stat_str = 5, stat_vit = 5, current_hp = 99999, current_sp = 99999 WHERE character_id = ?",
+            (char_other_id,),
+        )
+        conn.commit()
+    u2.send(f"ENTER_WORLD {char_other_id}")
+    ev_maxlv = u2.read_until(lambda s: s.startswith("SNAP_END "))
+    st_maxlv = parse_stats([s for s in ev_maxlv if s.startswith("STATS ")][0])
+    expected_max_hp = 100 + (99 - 1) * 15 + 5 * 10
+    expected_max_sp = 30 + (99 - 1) * 5 + 5 * 6
+    assert st_maxlv["level"] == 99 and st_maxlv["max_hp"] == expected_max_hp and st_maxlv["hp"] == expected_max_hp
+    assert st_maxlv["max_sp"] == expected_max_sp and st_maxlv["sp"] == expected_max_sp, st_maxlv
+    u2.send("LEAVE_WORLD")
+    u2.read_until(lambda s: s == "WORLD_LEFT")
+    print("PASS 3 & 5: server-side stat validation (including level > MaxLevel=99) and HP/SP min/max boundary clamping verified")
 
     # 7 & 9. Save/Load + Multiple Character Isolation within same account
     # Give CharAlpha distinct valid custom persisted stats (Lv 3, STR 12, VIT 10, HP 180/230, SP 45/70) while CharBeta stays default!
