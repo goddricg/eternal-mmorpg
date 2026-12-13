@@ -141,3 +141,15 @@ Phase 007-C implements server-authoritative click-to-target melee combat (`IComb
       python Tests/phase005.py
       python Tests/phase004.py
       python Tests/phase003.py
+
+## 007-D local progression checks
+
+Use the x64 development shell and the published Windows server and Unity development player. Run the following from the project root. The Python suite opens a visible Unity window for the repaint check. Leave it visible until it exits.
+
+```powershell
+. .\Tools\Enter-Development.ps1
+dotnet run --project Tests/VitalsOrder
+python -B -u Tests/phase007d.py
+```
+
+The test uses 127.0.0.1 port 47778 and disposable databases under Builds/phase007d-test. For manual testing use a dedicated database with --db on port 47777, then Tools/Play-Local.ps1 -Players 2. Register two test accounts. Have one character deliver four killing blows in Map_B. Verify 25, 50 and 75 EXP, then level 2 at 0/200 with maximum HP/SP of 165/65. Check that the observer earns nothing, current vitals do not refill and the level survives logout and login.
