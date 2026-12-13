@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using Eternal.Server;
 using Eternal.Server.Persistence;
 using Eternal.Server.Security;
 using Eternal.Shared;
@@ -462,6 +463,8 @@ async Task Serve(TcpClient peer)
                     if (message == State ||
                         message == Sync ||
                         message == Snapshot ||
+                        message == StatsProtocol.GetStatsVerb ||
+                        StatsProtocol.IsForbiddenClientStatMutation(message) ||
                         message == AccountProtocol.CharListVerb ||
                         message == AccountProtocol.EnterWorldVerb ||
                         message == AccountProtocol.LeaveWorldVerb ||
@@ -616,6 +619,17 @@ async Task Serve(TcpClient peer)
                                 continue;
                             }
 
+                            DateTime nowUtc = DateTime.UtcNow;
+                            var rawStats = store.FindCharacterStats(ch.CharacterId)
+                                           ?? StatsValidator.CreateDefaultRecord(ch.CharacterId, nowUtc);
+                            var statsSnapshot = StatsValidator.ValidateAndBuild(rawStats, nowUtc, out var cleanStats, out bool statsSanitized);
+                            if (statsSanitized || store.FindCharacterStats(ch.CharacterId) == null)
+                            {
+                                store.SaveCharacterStats(cleanStats);
+                                if (statsSanitized)
+                                    Log($"SANITIZE_STATS char={ch.CharacterId:N} lv={cleanStats.Level} hp={cleanStats.CurrentHp}/{statsSnapshot.MaxHp} sp={cleanStats.CurrentSp}/{statsSnapshot.MaxSp}");
+                            }
+
                             if (!world.TryAddPersistentSession(
                                     id,
                                     authAccount.AccountId,
@@ -624,6 +638,7 @@ async Task Serve(TcpClient peer)
                                     ch.MapId,
                                     ch.PosX,
                                     ch.PosZ,
+                                    statsSnapshot,
                                     () => sessionStop.Cancel(),
                                     out var entered,
                                     out int worldActive,
@@ -662,7 +677,15 @@ async Task Serve(TcpClient peer)
                         continue;
                     }
 
+                    if (StatsProtocol.IsForbiddenClientStatMutation(message))
+                    {
+                        Log($"AUTHZ_DENY stat_modify {id:N} account={authAccount.AccountId:N}");
+                        Send(stream, Unauthorized);
+                        continue;
+                    }
+
                     if (message == State || message == Snapshot || message == Sync ||
+                        message == StatsProtocol.GetStatsVerb ||
                         message.StartsWith("MOVE ", StringComparison.Ordinal))
                     {
                         Send(stream, NotInWorld);
@@ -689,6 +712,20 @@ async Task Serve(TcpClient peer)
                     authAccount = null;
                     selectedCharacterId = null;
                     Send(stream, AccountProtocol.LogoutOk);
+                    continue;
+                }
+
+                if (message == StatsProtocol.GetStatsVerb)
+                {
+                    if (inWorldPlayer.Stats != null)
+                        inWorldPlayer.Enqueue(StatsProtocol.FormatStats(inWorldPlayer.Stats));
+                    continue;
+                }
+
+                if (StatsProtocol.IsForbiddenClientStatMutation(message))
+                {
+                    Log($"AUTHZ_DENY stat_modify {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
+                    inWorldPlayer.Enqueue(Unauthorized);
                     continue;
                 }
 

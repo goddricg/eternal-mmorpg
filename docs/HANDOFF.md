@@ -157,3 +157,33 @@ The documentation and Unity template asset notice are on the separate `phase/004
   - Status: `open`, `draft=true`, `merged=false`
 - **Next Authorized Action**:
   - Mew (ChatGPT / Mew Dot) reviews Draft PR #3 (<https://github.com/goddricg/eternal-mmorpg/pull/3>) and await explicit SAN approval to merge PR #3 into `main`. Do not start Phase 007 until SAN approves.
+
+## Phase 006 final acceptance — PASS, 2026-12-13
+
+- **Date / Time**: 2026-12-13 17:04 +07:00
+- **Agent**: Mimi / Antigravity (`Gemini Neon`)
+- **Merge Confirmation**: PR #3 (`feature/006-account-character-persistence` → `main`) approved by SAN and merged cleanly with 0 conflicts at `72879eb82cc2b2ef6b3282eece0698f2829bf43f`.
+- **Design Approval Gate**: SAN approved ADR-003 and Option A for all 7 Design Gate choices (D1–D7, recorded in Google Drive `Game Design Record` Revision 11 and `Development Roadmap` Revision 4), authorizing **Phase 007-A only** (`feature/007a-character-stats`).
+
+## Phase 007-A — Character Stats & Attributes Foundation (Automated QA PASS; SAN Manual QA & PR Review Pending), 2026-12-13
+
+- **Date / Time**: 2026-12-13 17:11 +07:00
+- **Agent**: Mimi / Antigravity (`Gemini Neon`)
+- **Current Phase**: Phase 007-A — Character Stats & Attributes Foundation
+- **Git Branch**: `feature/007a-character-stats` (branched from approved `main` `72879eb82cc2b2ef6b3282eece0698f2829bf43f`)
+- **Completed Work**:
+  - **Architecture (`docs/ADR-003.md`, `docs/ADR-001.md`)**: Finalized 3-layer static/persistent/runtime gameplay architecture, SAN's D1–D7 Design Gate decisions (provisional test values explicitly separated from final game balance), and read-only `STATS` / `GET_STATS` protocol extension.
+  - **Shared Stats Core (`Shared/CharacterStats.cs`, `Shared/Protocol.cs`)**: Pure `.NET Standard 2.1` (zero Unity dependencies) `CharacterClassCatalog` (`villager` default; extensible for Phase 009 Blade/Spear Cadets), `BaseStats` (`STR/AGI/VIT/INT/DEX/LUK`, `[1..999]`), `DerivedStats` (`MaxHp/MaxSp/Attack/Defense/MoveSpeed`), pure `StatCalculator.Compute`, `CharacterStatsSnapshot`, and `StatsProtocol` (including forbidden client stat-mutation detection).
+  - **SQLite Migration `v1 → v2` & Server Authority (`Server/Persistence/*`, `Server/StatsValidator.cs`, `Server/Player.cs`, `Server/WorldState.cs`, `Server/Program.cs`)**: Non-destructive transactional Migration v2 adding `character_stats` and backfilling existing Phase 006 characters with villager defaults (`Lv 1`, `5/5/5/5/5/5`, `150/150 HP`, `60/60 SP`, zero data loss); atomic creation of stats row on `CHAR_CREATE`; server-side validation & HP/SP clamping (`SANITIZE_STATS`); read-only `STATS` sync on `ENTER_WORLD` & `GET_STATS`; explicit rejection (`ERROR UNAUTHORIZED` + `AUTHZ_DENY stat_modify`) of all client stat-modification attempts.
+  - **Minimal Debug Stats Panel (`Client/Assets/LocalConnection.cs`, `Client/Assets/PrototypeWorld.cs`)**: Compact read-only in-world debug panel showing character name, class, level, `HP/MaxHp`, `SP/MaxSp`, 6 base stats, and derived `ATK/DEF` (Login & Character Selection UI untouched).
+- **Actual Test Evidence**:
+  - `Tools/Publish-Server.ps1`: exit 0, **0 errors / 0 warnings** (`Eternal.Shared.dll` SHA-256 `60425BABA2E3BE822DE4AB7617BBFAA80B26713B95E2825747626C2F2948B13B`, `EternalServer.exe` SHA-256 `96BA6CA6862B85C24EBFB58FA1A785E7F8D4FE80AD658322C62B4F253BF9DAD7`).
+  - Unity `6000.7.0f1` `FoundationBuild.Windows` (`Builds/phase007a-build.log`): `Succeeded, errors=0, warnings=0`.
+  - `python Tests/phase007a.py`: exit 0 — verified all 12 QA checks on isolated mock DBs (`Builds/phase007a-test/`): genuine Phase 006 `v1 → v2` migration with 0 data loss & idempotent restart, new character default villager stats, server-side class/level/stat clamping (`SANITIZE_STATS`), unauthorized client stat-modification rejection in Lobby & InWorld (`ERROR UNAUTHORIZED` + `AUTHZ_DENY stat_modify`), HP/SP upper (`99999 -> 150/60`) & lower (`-42 -> 0`) clamping, `STATS`/`GET_STATS` sync, save/load & server-restart persistence (`Lv 3, HP 180/230, SP 45/70, ATK 31, DEF 14`), multi-character & multi-account isolation, and live compiled `Eternal.exe` `STATS_SYNC` verification (`localSprites=1`, 0 exceptions, `STOP active=0`).
+  - Regressions: `Tests/phase006.py` PASS (19/19 gates + Unity E2E), `Tests/phase005.py` PASS (12 checks + live PIDs 39736/41632 + cross-client identity `13->0`, `14->1`), `Tests/phase004.py` PASS (speed `1.0039` u / `0.200911 s`, 40 transfers), `Tests/phase003.py` PASS (5 rejections + 4 sessions, `STOP active=0`).
+  - **Mew Code Review Fix**: Added upper-level guard `lv > StatCalculator.MaxLevel` in `StatsProtocol.TryParseStats()` (`Shared/CharacterStats.cs`) and explicit `level = 500 -> 99` boundary clamping test in `Tests/phase007a.py`; rebuilt Server & Unity (`0 errors, 0 warnings`) and re-verified `Tests/phase007a.py` + `Tests/phase006.py` PASS.
+- **Known Issues / Scope Notes**:
+  - Starter stats and derived stat formulas are strictly provisional prototype values (`PROVISIONAL_TEST_VALUE`) and are not locked as final balance.
+  - Interactive manual inspection of the Debug Stats Panel by SAN and code review by Mew / SAN pending before merging PR #4.
+- **Next Authorized Action**:
+  - Mew and SAN review Draft PR #4 (`feature/007a-character-stats`) and SAN verifies the Debug Stats Panel interactively (`.\Tools\Play-Local.ps1 -Players 1` or `-Players 2`). Stop here; do not begin Phase 007-B until SAN grants explicit approval.

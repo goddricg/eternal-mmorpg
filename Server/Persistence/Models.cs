@@ -17,6 +17,21 @@ internal sealed record CharacterRecord(
     float PosX,
     float PosZ);
 
+internal sealed record CharacterStatsRecord(
+    Guid CharacterId,
+    string ClassId,
+    int Level,
+    long Exp,
+    int Str,
+    int Agi,
+    int Vit,
+    int Int,
+    int Dex,
+    int Luk,
+    int CurrentHp,
+    int CurrentSp,
+    DateTime UpdatedUtc);
+
 internal enum PersistenceConflict
 {
     None,

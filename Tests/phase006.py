@@ -162,9 +162,9 @@ try:
         # Verify unique salts across accounts
         salts = [r[1].split("$")[2] for r in rows]
         assert salts[0] != salts[1]
-        # 15a. Verify schema_migrations version=1
+        # 15a. Verify schema_migrations version >= 1
         ver = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
-        assert ver == 1
+        assert ver >= 1
     print("PASS 1 & 15a: account registration, PBKDF2 unique salts, and schema_migrations v1 verified")
 
     # 2. Duplicate Username Rejection (case-insensitive)

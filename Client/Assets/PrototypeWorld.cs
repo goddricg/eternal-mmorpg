@@ -31,6 +31,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private int localEntityId;
     private string localCharacterId = string.Empty;
     private string localTag = string.Empty;
+    private CharacterStatsSnapshot localStats;
     private Vector3 localServerPos, localServerTarget;
     private bool localMoving;
     private float localLastUpdateTime;
@@ -174,6 +175,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         generation = -1;
         localEntityId = 0;
         localTag = string.Empty;
+        localStats = null;
         SetVisible(false);
     }
 
@@ -307,6 +309,11 @@ public sealed class PrototypeWorld : MonoBehaviour
                     screenState = ClientScreenState.CharacterSelect;
                     uiFeedback = "Returned to Character Select (progress saved).";
                     link.RequestCharList();
+                    break;
+
+                case NetworkEventKind.CharacterStats:
+                    localStats = evt.Stats;
+                    Debug.Log($"STATS_SYNC char={localStats.CharacterId} class={localStats.ClassId} lv={localStats.Level} hp={localStats.CurrentHp}/{localStats.MaxHp} sp={localStats.CurrentSp}/{localStats.MaxSp} str={localStats.Base.Str} agi={localStats.Base.Agi} vit={localStats.Base.Vit} int={localStats.Base.Int} dex={localStats.Base.Dex} luk={localStats.Base.Luk} atk={localStats.Derived.Attack} def={localStats.Derived.Defense}");
                     break;
 
                 case NetworkEventKind.AuthRequired:
@@ -588,7 +595,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (mouse != null && mouse.leftButton.wasPressedThisFrame)
         {
             Vector2 screen = mouse.position.ReadValue();
-            if (screen.x > 360 || screen.y < Screen.height - 114) SelectGround(screen);
+            bool inHud = screen.x <= 360 && screen.y >= Screen.height - 114;
+            bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 234;
+            if (!inHud && !inStats) SelectGround(screen);
         }
 
         if (worldTesting) Exercise();
@@ -886,9 +895,9 @@ public sealed class PrototypeWorld : MonoBehaviour
                     authStage = 2;
                     break;
                 case 2:
-                    if (screenState != ClientScreenState.InWorld || map == null) return;
+                    if (screenState != ClientScreenState.InWorld || map == null || localStats == null) return;
                     int palette = Traveler.PaletteForIdentity(localTag, localEntityId);
-                    Debug.Log($"AUTH_PASS mode=relogin_verify user={authTestUser} char={localTag} map={map.Id} x={localServerPos.x:F4} z={localServerPos.z:F4} palette={palette} localSprites={CountLocalSprites()}");
+                    Debug.Log($"AUTH_PASS mode=relogin_verify user={authTestUser} char={localTag} map={map.Id} x={localServerPos.x:F4} z={localServerPos.z:F4} palette={palette} lv={localStats.Level} hp={localStats.CurrentHp}/{localStats.MaxHp} sp={localStats.CurrentSp}/{localStats.MaxSp} localSprites={CountLocalSprites()}");
                     authStage = 3;
                     Application.Quit();
                     break;
@@ -996,5 +1005,16 @@ public sealed class PrototypeWorld : MonoBehaviour
                 link.Toggle();
         }
         GUI.Label(new Rect(22, 84, 326, 20), "Click ground / gold gate     Q / E  Orbit");
+
+        if (localStats != null && screenState == ClientScreenState.InWorld)
+        {
+            string cls = CharacterClassCatalog.DisplayNameOf(localStats.ClassId);
+            GUI.Box(new Rect(12, 118, 256, 110), "");
+            GUI.Label(new Rect(22, 122, 238, 20), $"{localTag}  [{cls}]  Lv {localStats.Level}");
+            GUI.Label(new Rect(22, 142, 238, 20), $"HP {localStats.CurrentHp}/{localStats.MaxHp}   SP {localStats.CurrentSp}/{localStats.MaxSp}");
+            GUI.Label(new Rect(22, 162, 238, 20), $"STR {localStats.Base.Str}   AGI {localStats.Base.Agi}   VIT {localStats.Base.Vit}");
+            GUI.Label(new Rect(22, 182, 238, 20), $"INT {localStats.Base.Int}   DEX {localStats.Base.Dex}   LUK {localStats.Base.Luk}");
+            GUI.Label(new Rect(22, 202, 238, 20), $"ATK {localStats.Derived.Attack}   DEF {localStats.Derived.Defense}  (Debug)");
+        }
     }
 }

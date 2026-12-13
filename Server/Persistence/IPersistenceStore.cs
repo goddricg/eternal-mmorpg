@@ -17,6 +17,9 @@ internal interface IPersistenceStore
     void SaveCharacterState(Guid characterId, string mapId, float posX, float posZ, DateTime? lastLoginUtc = null);
     int SaveCharactersBatch(IReadOnlyList<(Guid CharacterId, string MapId, float PosX, float PosZ)> updates);
 
+    CharacterStatsRecord? FindCharacterStats(Guid characterId);
+    void SaveCharacterStats(CharacterStatsRecord stats);
+
     void BackupTo(string destinationPath);
     void Checkpoint();
 }

@@ -23,6 +23,7 @@ public enum NetworkEventKind
     CharError,
     WorldEntered,
     WorldLeft,
+    CharacterStats,
     Self,
     MapChange,
     SnapBegin,
@@ -46,6 +47,7 @@ public sealed class NetworkEvent
     public AuthIdentity Auth { get; }
     public CharacterSummary Character { get; }
     public WorldEntryNotice WorldEntry { get; }
+    public CharacterStatsSnapshot Stats { get; }
     public string Code { get; }
     public int Count { get; }
     public int MaxSlots { get; }
@@ -59,6 +61,7 @@ public sealed class NetworkEvent
         AuthIdentity auth = null,
         CharacterSummary character = null,
         WorldEntryNotice worldEntry = null,
+        CharacterStatsSnapshot stats = null,
         string code = null,
         int count = 0,
         int maxSlots = 0)
@@ -71,6 +74,7 @@ public sealed class NetworkEvent
         Auth = auth;
         Character = character;
         WorldEntry = worldEntry;
+        Stats = stats;
         Code = code;
         Count = count;
         MaxSlots = maxSlots;
@@ -89,6 +93,7 @@ public sealed class NetworkEvent
     public static NetworkEvent CreateCharError(string code) => new NetworkEvent(NetworkEventKind.CharError, code: code);
     public static NetworkEvent CreateWorldEntered(WorldEntryNotice entry) => new NetworkEvent(NetworkEventKind.WorldEntered, worldEntry: entry);
     public static NetworkEvent CreateWorldLeft() => new NetworkEvent(NetworkEventKind.WorldLeft);
+    public static NetworkEvent CreateCharacterStats(CharacterStatsSnapshot stats) => new NetworkEvent(NetworkEventKind.CharacterStats, stats: stats);
     public static NetworkEvent CreateSelf(EntitySnapshot entity) => new NetworkEvent(NetworkEventKind.Self, entity: entity);
     public static NetworkEvent CreateMap(MapChangeNotice notice) => new NetworkEvent(NetworkEventKind.MapChange, mapChange: notice);
     public static NetworkEvent CreateSnapBegin(SnapshotHeader header) => new NetworkEvent(NetworkEventKind.SnapBegin, snapHeader: header);
@@ -337,6 +342,7 @@ public sealed class LocalConnection : MonoBehaviour
                 if (line == Pong) continue;
                 if (line == InvalidMove) { inbox.Enqueue(NetworkEvent.CreateMoveRejected()); continue; }
                 if (line == AuthRequired) { inbox.Enqueue(NetworkEvent.CreateAuthRequired()); continue; }
+                if (line == Unauthorized) { continue; }
                 if (line == StorageError) { inbox.Enqueue(NetworkEvent.CreateStorageError()); continue; }
                 if (line == AccountProtocol.LogoutOk) { inbox.Enqueue(NetworkEvent.CreateLoggedOut()); continue; }
                 if (line == AccountProtocol.WorldLeft) { inbox.Enqueue(NetworkEvent.CreateWorldLeft()); continue; }
@@ -384,6 +390,11 @@ public sealed class LocalConnection : MonoBehaviour
                 if (AccountProtocol.TryParseWorldEntered(line, out var worldEntry))
                 {
                     inbox.Enqueue(NetworkEvent.CreateWorldEntered(worldEntry));
+                    continue;
+                }
+                if (StatsProtocol.TryParseStats(line, out var statsSnapshot))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCharacterStats(statsSnapshot));
                     continue;
                 }
                 if (WorldProtocol.TryParseSelf(line, out var self))
