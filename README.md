@@ -155,3 +155,26 @@ python -B -u Tests/phase007d.py
 The test uses 127.0.0.1 port 47778 and disposable databases under Builds/phase007d-test. For manual testing use a dedicated database with --db on port 47777, then Tools/Play-Local.ps1 -Players 2. Register two test accounts. Four solo kills in Map_B advance a new character to level 2 at 0/200 with HP/SP restored to 165/65. A bystander earns nothing. Participants share 25 EXP in proportion to effective damage.
 
 For a side build publish the server to Builds/Server-007d-share and set ETERNAL_SIDE_BUILD=1 for the FoundationBuild.Windows Unity process. Launch with .\Tools\Play-Local.ps1 -ShareBuild -Players 2. This uses loopback port 47779 and a separate manual007d-share.db. The default launcher still uses the regular build on 47777.
+
+## Phase 007-E — Item & Ground Loot System
+
+Phase 007-E adds static item & loot table definitions (`Shared/Items.cs`: extensible `ItemCategory` with two provisional prototype materials `TestMaterial_001` at 80% qty `1–3` and `TestMaterial_002` at 25% qty `1` on `TestMonster_001_Loot`), server-authoritative `LootResolver` & `WorldLootManager` (`Server/Loot/*`), additive SQLite WAL Schema Migration `v4 → v5` (`loot_outcomes` + `world_loot`), single-transaction atomic EXP + Loot kill settlement (`CommitKillSettlement`), owner-only same-map typed ground loot replication (`LSPAWN`, `LDESPAWN`), and original procedural ground loot sprites (`Client/Assets/LootSprite.cs`, `LootView.cs`). Pickup into inventory is deferred to Phase 007-F.
+
+- Optional server loot test flags: `--loot-seed <int>` (omit in production for CSPRNG), `--loot-lifetime-ms <int>` (default `60000` ms = 60 s).
+- With the game server stopped, run the Phase 007-E automated verification (uses loopback port `47779` and isolated temp DBs under `Builds/phase007e-test`) and full regression suite:
+
+```powershell
+. .\Tools\Enter-Development.ps1
+dotnet run --project Tests/VitalsOrder
+python -B Tests/phase007e.py
+python -B Tests/phase007d.py
+python -B Tests/phase007c.py
+python -B Tests/phase007b.py
+python -B Tests/phase007a.py
+python -B Tests/phase006.py
+python -B Tests/phase005.py
+python -B Tests/phase004.py
+python -B Tests/phase003.py
+```
+
+- For SAN interactive 2-client manual QA (`.\Tools\Play-Local.ps1 -Players 2`): log in with two mock characters, cross to `Map_B`, kill `TestMonster_001` with Player A and confirm only Player A sees the cyan (`TestMaterial_001`) / amber (`TestMaterial_002`) ground loot sprites & `xQty` labels, confirm Player B on `Map_B` sees zero loot, confirm Q/E 180° orbit and Click-to-Move / Click-to-Target stay unaffected, confirm crossing to `Map_A` hides `Map_B` loot and returning restores it while unexpired, and confirm ground loot despawns after 60 seconds without becoming public.

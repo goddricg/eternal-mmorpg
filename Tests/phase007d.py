@@ -112,11 +112,13 @@ with server("duel") as proc:
 # Reconstruct a v2 fixture using only mock rows, leaving the original run intact.
 legacy = run / "legacy.db"
 shutil.copyfile(db, legacy)
+sql("DROP TABLE world_loot", path=legacy)
+sql("DROP TABLE loot_outcomes", path=legacy)
 sql("DROP TABLE reward_shares", path=legacy)
 sql("DROP TABLE reward_receipts", path=legacy)
 sql("DELETE FROM schema_migrations WHERE version>=3", path=legacy)
 with server("migrated", legacy):
-    assert sql("SELECT max(version) FROM schema_migrations", path=legacy) == [(4,)]
+    assert sql("SELECT max(version) FROM schema_migrations", path=legacy) == [(5,)]
     assert sql("SELECT exp FROM character_stats WHERE character_id=?", (ids[winner],), legacy) == [(initial,)]
     print("PASS v2 to v4 migration")
 user, pwd = [("exp_one","Fixture_001"),("exp_two","Fixture_002")][winner]
@@ -216,8 +218,10 @@ with server("ui-restart", run / "unity.db"):
     print("PASS level and EXP after Unity restart")
 v3 = run / "v3.db"
 shutil.copyfile(run / "unity.db", v3)
+sql("DROP TABLE world_loot", path=v3)
+sql("DROP TABLE loot_outcomes", path=v3)
 sql("DROP TABLE reward_shares", path=v3)
-sql("DELETE FROM schema_migrations WHERE version=4", path=v3)
+sql("DELETE FROM schema_migrations WHERE version>=4", path=v3)
 with server("v3", v3):
     assert sql("SELECT count(*),sum(amount) FROM reward_shares", path=v3) == [(4, 100)]
     assert sql("SELECT level,exp,current_hp,current_sp FROM character_stats", path=v3) == [(2,0,165,65)]

@@ -33,6 +33,7 @@ try
         store.FindCharacterStats(id)?.CurrentHp != 144)
         throw new Exception("Rollback blocked retry or stale batch entry won");
     RewardChecks.Run(store, account.AccountId, id);
+    LootChecks.Run(store, account.AccountId, id);
     Console.WriteLine("PASS delayed autosave, delayed death, rollback, retry and mixed batch");
 }
 finally
