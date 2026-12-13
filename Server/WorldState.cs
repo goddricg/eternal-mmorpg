@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
 using Eternal.Server;
 using Eternal.Server.Combat;
+using Eternal.Server.Loot;
 using Eternal.Server.Monsters;
 using Eternal.Server.Persistence;
 using Eternal.Shared;
@@ -17,8 +19,14 @@ internal sealed partial class WorldState
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Action<string> log;
     private readonly Action<CharacterPersistenceSnapshot>? onImmediatePersist;
+    private readonly Action<IReadOnlyList<Guid>>? onLootPublicPersist;
+    private readonly Action<IReadOnlyList<Guid>>? onLootExpiredPersist;
+    private readonly ConcurrentQueue<Guid> publicLootPersistQueue = new();
+    private readonly ConcurrentQueue<Guid> expiredLootPersistQueue = new();
     private readonly MonsterManager monsters;
     private readonly CombatEngine combat;
+    private readonly LootResolver lootResolver;
+    private readonly WorldLootManager worldLoot = new();
     private readonly ServerMetrics metrics;
     private double lastStepSeconds;
     private int nextEntityId;
@@ -29,15 +37,30 @@ internal sealed partial class WorldState
         Action<CharacterPersistenceSnapshot>? onImmediatePersist = null,
         MonsterManagerOptions? monsterOptions = null,
         CombatOptions? combatOptions = null,
-        ServerMetrics? metrics = null, IPersistenceStore? rewardStore = null)
+        ServerMetrics? metrics = null,
+        IPersistenceStore? rewardStore = null,
+        LootOptions? lootOptions = null,
+        Action<IReadOnlyList<Guid>>? onLootExpiredPersist = null,
+        Action<IReadOnlyList<Guid>>? onLootPublicPersist = null)
     {
         this.log = log;
         this.rewardStore = rewardStore;
         this.onImmediatePersist = onImmediatePersist;
+        this.onLootExpiredPersist = onLootExpiredPersist;
+        this.onLootPublicPersist = onLootPublicPersist;
         this.metrics = metrics ?? new ServerMetrics();
         combat = new CombatEngine(combatOptions ?? new CombatOptions(), this.metrics, log);
+        lootResolver = new LootResolver(lootOptions ?? new LootOptions());
         monsters = new MonsterManager(monsterOptions ?? new MonsterManagerOptions(), log);
         monsters.InitializeSpawns(tick);
+
+        if (rewardStore != null)
+        {
+            var persistedLoot = rewardStore.LoadActiveWorldLoot(DateTime.UtcNow);
+            worldLoot.Hydrate(persistedLoot);
+            if (persistedLoot.Count > 0)
+                this.log($"LOOT_HYDRATED active={persistedLoot.Count}");
+        }
     }
 
     public int ActiveCount
@@ -50,16 +73,23 @@ internal sealed partial class WorldState
         get { lock (gate) return monsters.ActiveCount; }
     }
 
+    public int ActiveLootCount
+    {
+        get { lock (gate) return worldLoot.ActiveCount; }
+    }
+
     public string FormatMetricsSummary()
     {
         int players;
         int monsterCount;
+        int lootCount;
         lock (gate)
         {
             players = bySession.Count;
             monsterCount = monsters.ActiveCount;
+            lootCount = worldLoot.ActiveCount;
         }
-        return metrics.FormatSummary(players, monsterCount);
+        return metrics.FormatSummary(players, monsterCount, lootCount);
     }
 
     private int AllocatePlayerEntityIdLocked()
@@ -870,9 +900,29 @@ internal sealed partial class WorldState
 
     private void DispatchImmediatePersistence(List<CharacterPersistenceSnapshot>? items)
     {
-        if (items == null || onImmediatePersist == null) return;
-        foreach (var item in items)
-            onImmediatePersist(item);
+        if (items != null && onImmediatePersist != null)
+        {
+            foreach (var item in items)
+                onImmediatePersist(item);
+        }
+
+        if (onLootPublicPersist != null && !publicLootPersistQueue.IsEmpty)
+        {
+            var publicBatch = new List<Guid>();
+            while (publicLootPersistQueue.TryDequeue(out Guid lid))
+                publicBatch.Add(lid);
+            if (publicBatch.Count > 0)
+                onLootPublicPersist(publicBatch);
+        }
+
+        if (onLootExpiredPersist != null && !expiredLootPersistQueue.IsEmpty)
+        {
+            var expiredBatch = new List<Guid>();
+            while (expiredLootPersistQueue.TryDequeue(out Guid lid))
+                expiredBatch.Add(lid);
+            if (expiredBatch.Count > 0)
+                onLootExpiredPersist(expiredBatch);
+        }
     }
 
     private List<CharacterPersistenceSnapshot>? StepAllLocked()
@@ -1058,6 +1108,30 @@ internal sealed partial class WorldState
 
         var monsterEvents = monsters.Step(elapsed, EnsureTick, ResolveTargetPlayer, OnMonsterAttackReady);
 
+        // Phase 1D: Advance 30s owner-protection -> 31-45s public unlock & 45s expiration (DB flushed off-lock).
+        DateTime lootNowUtc = DateTime.UtcNow;
+        worldLoot.StepLifecycle(lootNowUtc, out var becamePublic, out var expiredLoots);
+        if (becamePublic != null)
+        {
+            for (int i = 0; i < becamePublic.Count; i++)
+            {
+                var inst = becamePublic[i];
+                publicLootPersistQueue.Enqueue(inst.Record.LootId);
+                BroadcastMapLineLocked(inst.Record.MapId, worldLoot.FormatPublicLine(inst, lootNowUtc), isMonster: false, excludedPeerIds: null);
+                log($"LOOT_PUBLIC id={inst.Record.LootId:N} owner={inst.Record.OwnerCharacterId:N} item={inst.Record.ItemDefinitionId} qty={inst.Record.Quantity} map={inst.Record.MapId} remMs={inst.RemainingMs(lootNowUtc)}");
+            }
+        }
+        if (expiredLoots != null)
+        {
+            for (int i = 0; i < expiredLoots.Count; i++)
+            {
+                var inst = expiredLoots[i];
+                expiredLootPersistQueue.Enqueue(inst.Record.LootId);
+                BroadcastMapLineLocked(inst.Record.MapId, worldLoot.FormatDespawnLine(inst), isMonster: false, excludedPeerIds: null);
+                log($"LOOT_EXPIRED id={inst.Record.LootId:N} owner={inst.Record.OwnerCharacterId:N} public={inst.IsPublicUnlocked} item={inst.Record.ItemDefinitionId} qty={inst.Record.Quantity} map={inst.Record.MapId}");
+            }
+        }
+
         if (transfers == null && changed == null && monsterEvents == null && combatBroadcasts == null && combatMonsterEvents == null)
             return null;
 
@@ -1163,6 +1237,10 @@ internal sealed partial class WorldState
         }
         for (int i = 0; i < mapMonsters.Count; i++)
             target.Enqueue(mapMonsters[i].FormatSpawn(snapshotTick), isMonster: true);
+        DateTime nowUtc = DateTime.UtcNow;
+        var mapLoot = worldLoot.GetVisibleOnMap(target.Map.Id, nowUtc);
+        for (int i = 0; i < mapLoot.Count; i++)
+            target.Enqueue(worldLoot.FormatSpawnLine(mapLoot[i], nowUtc));
         target.Enqueue(WorldProtocol.FormatSnapEnd(snapshotTick, target.Map.Id, target.Generation));
     }
 }

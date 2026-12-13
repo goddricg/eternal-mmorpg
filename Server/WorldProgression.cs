@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Eternal.Server.Combat;
+using Eternal.Server.Loot;
 using Eternal.Server.Monsters;
 using Eternal.Server.Persistence;
 using Eternal.Shared;
@@ -28,6 +29,18 @@ internal sealed partial class WorldState
             if (loading.Remove(character, out var ready)) ready.SetResult();
     }
 
+    public async Task WaitPendingRewardsAsync()
+    {
+        Task[] tasks;
+        lock (gate)
+            tasks = pendingByCharacter.Values.Distinct().ToArray();
+        if (tasks.Length > 0)
+        {
+            try { await Task.WhenAll(tasks); }
+            catch { }
+        }
+    }
+
     private int rewardDepth;
     private int rewardsSinceTick;
 
@@ -54,7 +67,39 @@ internal sealed partial class WorldState
         if (reward.Amount == 0) return;
         var credits = monster.Contributions.Select(pair =>
             new DamageCredit(pair.Value.Account, pair.Key, pair.Value.Damage)).ToArray();
+        if (credits.Length == 0) return;
+
+        // Pre-roll loot ONCE per valid monster death so retries reuse the exact same plan and never re-roll.
+        LootRollPlan? lootPlan = null;
+        double lootResMs = 0d;
+        if (!string.IsNullOrEmpty(monster.Definition.LootTableId) &&
+            LootTableCatalog.TryGet(monster.Definition.LootTableId, out var lootTable))
+        {
+            var (_, ownerCharId) = LootResolver.SelectLootOwner(credits);
+            string ownerNameFallback = "Traveler";
+            foreach (var p in bySession.Values)
+            {
+                if (p.CharacterId == ownerCharId && !string.IsNullOrEmpty(p.Tag))
+                {
+                    ownerNameFallback = p.Tag;
+                    break;
+                }
+            }
+            lootPlan = lootResolver.CreateRollPlan(
+                lootTable,
+                credits,
+                ownerNameFallback,
+                monster.Map,
+                monster.CurrentPosition,
+                DateTime.UtcNow,
+                out lootResMs);
+            metrics.RecordLootResolution(lootResMs);
+        }
+
         var recipients = credits.Select(c => c.Character).ToHashSet();
+        if (lootPlan != null)
+            recipients.Add(lootPlan.OwnerCharacterId);
+
         IEnumerable<Player> Online() => bySession.Values.Where(p =>
             p.CharacterId is Guid cid && recipients.Contains(cid));
         int depth = Interlocked.Increment(ref rewardDepth);
@@ -84,21 +129,51 @@ internal sealed partial class WorldState
                     long start = Stopwatch.GetTimestamp();
                     try
                     {
-                        var results = rewardStore.CommitShares(reward, credits);
+                        var settlement = rewardStore.CommitKillSettlement(reward, credits, lootPlan);
+                        var results = settlement.Rewards;
                         double dbMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                        metrics.RecordRewardTransaction(dbMs, depth);
                         lock (gate)
                         {
                             foreach (var recipient in Online())
                             {
-                                var share = results[recipient.CharacterId!.Value];
-                                recipient.ApplyProgress(share);
-                                if (share.Levels > 0)
-                                    BroadcastMapLineLocked(recipient.MapId, CombatProtocol.FormatHp(
-                                        recipient.EntityId, 0, recipient.CurrentHp, recipient.MaxHp,
-                                        recipient.IsDead, recipient.MapId, ++tick), false, null);
+                                if (results.TryGetValue(recipient.CharacterId!.Value, out var share))
+                                {
+                                    recipient.ApplyProgress(share);
+                                    if (share.Levels > 0)
+                                        BroadcastMapLineLocked(recipient.MapId, CombatProtocol.FormatHp(
+                                            recipient.EntityId, 0, recipient.CurrentHp, recipient.MaxHp,
+                                            recipient.IsDead, recipient.MapId, ++tick), false, null);
+                                }
+                            }
+
+                            if (settlement.LootRecorded && !settlement.LootDuplicate && settlement.SpawnedLoot.Count > 0)
+                            {
+                                var addedLoot = worldLoot.AddCommittedLoot(settlement.SpawnedLoot);
+                                if (addedLoot.Count > 0)
+                                {
+                                    DateTime nowUtc = DateTime.UtcNow;
+                                    // SAN-approved 2026-12-14: ALL players in the same map see every ground drop.
+                                    for (int i = 0; i < addedLoot.Count; i++)
+                                    {
+                                        var inst = addedLoot[i];
+                                        if (inst.RemainingMs(nowUtc) > 0)
+                                        {
+                                            BroadcastMapLineLocked(
+                                                inst.Record.MapId,
+                                                worldLoot.FormatSpawnLine(inst, nowUtc),
+                                                isMonster: false,
+                                                excludedPeerIds: null);
+                                        }
+                                    }
+                                }
                             }
                         }
-                        log($"REWARD run={rewardRun:N} outcome={reward.Outcome} recipients={results.Count} gain={results.Values.Sum(r => r.Gain)} levels={results.Values.Sum(r => r.Levels)} duplicate={results[character].Duplicate} depth={depth} attempt={attempt} db_ms={dbMs:F4} calc_ms={results.Values.Sum(r => r.CalculationMs):F6} total_ms={Stopwatch.GetElapsedTime(queued).TotalMilliseconds:F4}");
+
+                        string lootSummary = settlement.LootRecorded
+                            ? $" loot_owner={lootPlan!.OwnerCharacterId:N} loot_count={settlement.SpawnedLoot.Count} loot_dup={settlement.LootDuplicate} loot_res_ms={lootResMs:F4}"
+                            : string.Empty;
+                        log($"REWARD run={rewardRun:N} outcome={reward.Outcome} recipients={results.Count} gain={results.Values.Sum(r => r.Gain)} levels={results.Values.Sum(r => r.Levels)} duplicate={results[character].Duplicate} depth={depth} attempt={attempt} db_ms={dbMs:F4} calc_ms={results.Values.Sum(r => r.CalculationMs):F6} total_ms={Stopwatch.GetElapsedTime(queued).TotalMilliseconds:F4}{lootSummary}");
                         break;
                     }
                     catch (PersistenceException) when (attempt < 3)

@@ -80,11 +80,15 @@ class CombatClient:
         self.max_hp = 150
         self.is_dead = False
         self.monsters = {}
+        self.loot = {}
         self.in_snap = False
         self.staged_monsters = {}
+        self.staged_loot = {}
         self.damage_events = []
         self.death_events = []
         self.target_events = []
+        self.loot_spawn_events = []
+        self.loot_despawn_events = []
         self.send("HELLO 1")
         assert self.readline().startswith("WELCOME ")
 
@@ -125,6 +129,7 @@ class CombatClient:
             self.gen = int(p[3])
             self.pos = (float(p[4]), float(p[5]))
             self.monsters.clear()
+            self.loot.clear()
         elif cmd == "STATS":
             self.hp = int(p[4])
             self.max_hp = int(p[5])
@@ -132,6 +137,7 @@ class CombatClient:
         elif cmd == "SNAP_BEGIN":
             self.in_snap = True
             self.staged_monsters.clear()
+            self.staged_loot.clear()
         elif cmd == "MSPAWN":
             m = {
                 "id": int(p[1]), "def": p[2], "map": p[4],
@@ -157,6 +163,34 @@ class CombatClient:
             self.in_snap = False
             self.monsters = dict(self.staged_monsters)
             self.staged_monsters.clear()
+            self.loot = dict(self.staged_loot)
+            self.staged_loot.clear()
+        elif cmd == "LSPAWN":
+            item = {
+                "id": p[1], "item": p[2], "name": p[3], "qty": int(p[4]),
+                "map": p[5], "x": float(p[6]), "z": float(p[7]),
+                "owner_id": p[8], "owner_name": p[9],
+                "is_public": p[10] == "1",
+                "protect_ms": int(p[11]), "remaining_ms": int(p[12]),
+                "seq": int(p[13]),
+            }
+            self.loot_spawn_events.append(item)
+            (self.staged_loot if self.in_snap else self.loot)[item["id"]] = item
+        elif cmd == "LPUBLIC":
+            evt = {"id": p[1], "map": p[2], "remaining_ms": int(p[3]), "seq": int(p[4])}
+            self.loot_public_events = getattr(self, "loot_public_events", [])
+            self.loot_public_events.append(evt)
+            target_dict = self.staged_loot if self.in_snap else self.loot
+            if evt["id"] in target_dict:
+                target_dict[evt["id"]]["is_public"] = True
+                target_dict[evt["id"]]["protect_ms"] = 0
+                target_dict[evt["id"]]["remaining_ms"] = evt["remaining_ms"]
+        elif cmd == "LDESPAWN":
+            evt = {"id": p[1], "map": p[2], "reason": p[3], "seq": int(p[4])}
+            self.loot_despawn_events.append(evt)
+            self.loot.pop(evt["id"], None)
+            if self.in_snap:
+                self.staged_loot.pop(evt["id"], None)
         elif cmd == "CTARGET":
             self.target_events.append({
                 "attacker": int(p[1]), "target": int(p[2]), "gen": int(p[3]), "map": p[4], "tick": int(p[5])

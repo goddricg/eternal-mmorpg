@@ -36,6 +36,7 @@ namespace Eternal.Shared
         public float AttackIntervalSeconds { get; }
         public float CombatLeashRadius { get; }
         public MonsterBehaviorType BehaviorType { get; }
+        public string LootTableId { get; }
         public bool IsProvisionalTestValue { get; }
 
         public MonsterDefinition(
@@ -51,6 +52,7 @@ namespace Eternal.Shared
             float attackRange = 1.8f,
             float attackIntervalSeconds = 1.0f,
             float combatLeashRadius = 5.5f,
+            string lootTableId = null,
             bool isProvisionalTestValue = true)
         {
             MonsterDefinitionId = monsterDefinitionId;
@@ -65,6 +67,7 @@ namespace Eternal.Shared
             AttackIntervalSeconds = attackIntervalSeconds;
             CombatLeashRadius = combatLeashRadius;
             BehaviorType = behaviorType;
+            LootTableId = lootTableId;
             IsProvisionalTestValue = isProvisionalTestValue;
         }
 
@@ -87,13 +90,14 @@ namespace Eternal.Shared
             if (!WorldProtocol.IsFinite(AttackRange) || AttackRange <= 0f || AttackRange > 20f) { reason = "AttackRange invalid"; return false; }
             if (!WorldProtocol.IsFinite(AttackIntervalSeconds) || AttackIntervalSeconds < 0.05f || AttackIntervalSeconds > 60f) { reason = "AttackIntervalSeconds invalid"; return false; }
             if (!WorldProtocol.IsFinite(CombatLeashRadius) || CombatLeashRadius <= 0f || CombatLeashRadius > 50f) { reason = "CombatLeashRadius invalid"; return false; }
+            if (!string.IsNullOrEmpty(LootTableId) && !LootTableCatalog.TryGet(LootTableId, out _)) { reason = "Unknown LootTableId"; return false; }
             reason = string.Empty;
             return true;
         }
 
         private static bool IsValidBaseStat(int value) => value >= BaseStats.MinValue && value <= BaseStats.MaxValue;
 
-        internal static bool IsSafeWireToken(string token)
+        public static bool IsSafeWireToken(string token)
         {
             if (string.IsNullOrEmpty(token) || token.Length > 32) return false;
             for (int i = 0; i < token.Length; i++)
@@ -124,6 +128,7 @@ namespace Eternal.Shared
             attackRange: 1.8f,
             attackIntervalSeconds: 1.0f,
             combatLeashRadius: 5.5f,
+            lootTableId: LootTableCatalog.TestMonster001LootId,
             isProvisionalTestValue: true);
 
         public static readonly IReadOnlyDictionary<string, MonsterDefinition> All =
