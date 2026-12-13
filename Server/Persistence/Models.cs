@@ -32,6 +32,19 @@ internal sealed record CharacterStatsRecord(
     int CurrentSp,
     DateTime UpdatedUtc);
 
+internal readonly record struct CharacterPersistenceSnapshot(
+    Guid CharacterId,
+    string MapId,
+    float PosX,
+    float PosZ,
+    int? CurrentHp,
+    int? CurrentSp)
+{
+    // Snapshots are captured under the world lock. Only this process can have pending writes.
+    private static long nextSequence;
+    public long Sequence { get; } = Interlocked.Increment(ref nextSequence);
+}
+
 internal enum PersistenceConflict
 {
     None,

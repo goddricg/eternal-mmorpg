@@ -2,24 +2,42 @@ using System.Globalization;
 using System.Numerics;
 using System.Threading.Channels;
 using Eternal.Server;
+using Eternal.Server.Combat;
 using Eternal.Shared;
 
 // Authoritative server-side player entity managed strictly under WorldState lock.
-internal sealed class Player
+internal sealed class Player : ICombatActor
 {
     public int EntityId { get; }
+    public int CombatGeneration => 0;
+    public bool IsPlayer => true;
     public Guid SessionId { get; }
     public Guid? AccountId { get; }
     public Guid? CharacterId { get; }
     public string Tag { get; }
     public CharacterStatsSnapshot? Stats { get; private set; }
     public Map Map { get; private set; }
+    public string MapId => Map.Id;
     public int Generation { get; private set; }
     public Vector2 Position { get; private set; }
+    public Vector2 CurrentPosition => Position;
     public Vector2 Target { get; private set; }
     public bool Moving => Position != Target;
     public bool SyncEnabled { get; set; }
     public Channel<string> Outbound { get; }
+
+    // Runtime combat state (server-authoritative)
+    public int CurrentHp { get; private set; }
+    public int MaxHp { get; private set; }
+    public int CurrentSp { get; private set; }
+    public int MaxSp { get; private set; }
+    public int AttackPower { get; private set; }
+    public int DefensePower { get; private set; }
+    public bool IsDead => CurrentHp <= 0;
+    public bool IsAlive => CurrentHp > 0;
+    public int? AttackTargetEntityId { get; private set; }
+    public int AttackTargetGeneration { get; private set; }
+    public float AttackCooldownRemaining { get; set; }
 
     private readonly Action disconnectSlowPeer;
     private readonly ServerMetrics? metrics;
@@ -30,7 +48,10 @@ internal sealed class Player
     private int lastSentGeneration;
 
     private string lastPersistedMapId;
+    public long LastPersistedSequence { get; set; }
     private Vector2 lastPersistedPosition;
+    private int lastPersistedHp;
+    private int lastPersistedSp;
 
     static Player()
     {
@@ -62,6 +83,25 @@ internal sealed class Player
         this.metrics = metrics;
         Map = initialMap ?? Map.All["Map_A"];
         Position = Target = initialPosition ?? Map.Spawn;
+
+        if (initialStats != null)
+        {
+            CurrentHp = initialStats.CurrentHp;
+            MaxHp = initialStats.MaxHp;
+            CurrentSp = initialStats.CurrentSp;
+            MaxSp = initialStats.MaxSp;
+            AttackPower = initialStats.Derived.Attack;
+            DefensePower = initialStats.Derived.Defense;
+        }
+        else
+        {
+            var d = StatCalculator.Compute(CharacterClassCatalog.VillagerId, StatCalculator.MinLevel, CharacterClassCatalog.VillagerStarterStats);
+            CurrentHp = MaxHp = d.MaxHp;
+            CurrentSp = MaxSp = d.MaxSp;
+            AttackPower = d.Attack;
+            DefensePower = d.Defense;
+        }
+
         lastSentPosition = Position;
         lastSentTarget = Target;
         lastSentMoving = false;
@@ -69,6 +109,9 @@ internal sealed class Player
         lastSentGeneration = 0;
         lastPersistedMapId = Map.Id;
         lastPersistedPosition = Position;
+        lastPersistedHp = CurrentHp;
+        lastPersistedSp = CurrentSp;
+
         Outbound = Channel.CreateBounded<string>(new BoundedChannelOptions(512)
         {
             SingleReader = true,
@@ -78,16 +121,95 @@ internal sealed class Player
     }
 
     public bool NeedsPersistence =>
-        CharacterId.HasValue && (Map.Id != lastPersistedMapId || Position != lastPersistedPosition);
+        CharacterId.HasValue && (
+            Map.Id != lastPersistedMapId ||
+            Position != lastPersistedPosition ||
+            CurrentHp != lastPersistedHp ||
+            CurrentSp != lastPersistedSp);
 
-    public void MarkPersisted(string mapId, Vector2 position)
+    public void MarkPersisted(string mapId, Vector2 position, int? hp = null, int? sp = null)
     {
         lastPersistedMapId = mapId;
         lastPersistedPosition = position;
+        if (hp.HasValue) lastPersistedHp = hp.Value;
+        if (sp.HasValue) lastPersistedSp = sp.Value;
+    }
+
+    public void SetAttackTarget(int targetEntityId, int targetGeneration)
+    {
+        AttackTargetEntityId = targetEntityId;
+        AttackTargetGeneration = targetGeneration;
+    }
+
+    public bool CancelAttack()
+    {
+        if (!AttackTargetEntityId.HasValue) return false;
+        AttackTargetEntityId = null;
+        AttackTargetGeneration = 0;
+        return true;
+    }
+
+    public void StopMovement()
+    {
+        Target = Position;
+    }
+
+    public bool TrySetApproachTarget(Vector2 destination)
+    {
+        if (IsDead || !WorldProtocol.IsFinite(destination.X) || !WorldProtocol.IsFinite(destination.Y))
+            return false;
+        if (!Map.Contains(destination) || Map.AtGate(destination))
+            return false;
+        Target = destination;
+        return true;
+    }
+
+    public bool TryApplyDamage(int amount, out int appliedDamage, out bool killedNow)
+    {
+        appliedDamage = 0;
+        killedNow = false;
+        if (IsDead || amount <= 0) return false;
+
+        appliedDamage = amount;
+        CurrentHp = Math.Max(0, CurrentHp - amount);
+        killedNow = CurrentHp == 0;
+        if (killedNow)
+        {
+            CancelAttack();
+            StopMovement();
+        }
+        RebuildStatsSnapshot();
+        return true;
+    }
+
+    public void ApplyRespawn(Map safeMap, Vector2 safePosition)
+    {
+        CurrentHp = MaxHp;
+        CurrentSp = MaxSp;
+        Map = safeMap;
+        Position = Target = safePosition;
+        Generation++;
+        CancelAttack();
+        AttackCooldownRemaining = 0f;
+        RebuildStatsSnapshot();
+    }
+
+    private void RebuildStatsSnapshot()
+    {
+        if (Stats == null) return;
+        Stats = new CharacterStatsSnapshot(
+            Stats.CharacterId,
+            Stats.ClassId,
+            Stats.Level,
+            CurrentHp,
+            CurrentSp,
+            Stats.Base,
+            Stats.Derived);
     }
 
     public bool TrySetTarget(string request)
     {
+        if (IsDead) return false;
         var args = request.Split(' ');
         if (args.Length != 5 || args[0] != "MOVE" || args[1] != Map.Id ||
             args[2] != Generation.ToString(CultureInfo.InvariantCulture) ||
@@ -103,7 +225,10 @@ internal sealed class Player
     public bool Advance(float elapsedSeconds, out Map? previousMap)
     {
         previousMap = null;
-        if (elapsedSeconds <= 0f || Position == Target) return false;
+        if (AttackCooldownRemaining > 0f && elapsedSeconds > 0f)
+            AttackCooldownRemaining = Math.Max(0f, AttackCooldownRemaining - elapsedSeconds);
+        if (IsDead || elapsedSeconds <= 0f || Position == Target) return false;
+
         float budget = elapsedSeconds * Protocol.MoveSpeed;
         Vector2 startPos = Position;
         // Substeps prevent a tick or poll gap from skipping a gate.
@@ -118,6 +243,7 @@ internal sealed class Player
             Position = Target = Map.Arrival;
             Map = Map.All[Map.Destination];
             Generation++;
+            CancelAttack();
             return true;
         }
         return Position != startPos;

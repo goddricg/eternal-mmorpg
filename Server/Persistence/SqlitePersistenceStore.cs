@@ -10,6 +10,7 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
     public const int LatestSchemaVersion = 2;
 
     private readonly object dbLock = new();
+    private readonly Dictionary<Guid, long> committedVitals = new();
     private readonly string dbPath;
     private readonly string connectionString;
 
@@ -474,6 +475,80 @@ internal sealed class SqlitePersistenceStore : IPersistenceStore
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
             {
                 throw new PersistenceException($"SaveCharactersBatch failed: {ex.Message}", PersistenceConflict.None, ex);
+            }
+        }
+    }
+
+    public void SaveCharacterStateAndVitals(CharacterPersistenceSnapshot state, DateTime utcNow)
+    {
+        int saved = SaveCharactersAndVitalsBatch(new[] { state }, utcNow);
+        if (saved != 1)
+            throw new PersistenceException($"Character {state.CharacterId:N} not found during atomic save.");
+    }
+
+    public int SaveCharactersAndVitalsBatch(IReadOnlyList<CharacterPersistenceSnapshot> updates, DateTime utcNow)
+    {
+        if (updates.Count == 0) return 0;
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                int total = 0;
+                string updatedIso = utcNow.ToString("O", CultureInfo.InvariantCulture);
+
+                using var charCmd = conn.CreateCommand();
+                charCmd.Transaction = tx;
+                charCmd.CommandText = "UPDATE characters SET map_id = $m, pos_x = $x, pos_z = $z WHERE character_id = $id;";
+                var pMap = charCmd.Parameters.Add("$m", SqliteType.Text);
+                var pX = charCmd.Parameters.Add("$x", SqliteType.Real);
+                var pZ = charCmd.Parameters.Add("$z", SqliteType.Real);
+                var pId = charCmd.Parameters.Add("$id", SqliteType.Text);
+
+                using var statsCmd = conn.CreateCommand();
+                statsCmd.Transaction = tx;
+                statsCmd.CommandText = "UPDATE character_stats SET current_hp = $hp, current_sp = $sp, updated_utc = $u WHERE character_id = $id;";
+                var pHp = statsCmd.Parameters.Add("$hp", SqliteType.Integer);
+                var pSp = statsCmd.Parameters.Add("$sp", SqliteType.Integer);
+                var pU = statsCmd.Parameters.Add("$u", SqliteType.Text);
+                var pSid = statsCmd.Parameters.Add("$id", SqliteType.Text);
+
+                var written = new Dictionary<Guid, long>();
+                foreach (var u in updates)
+                {
+                    if (written.GetValueOrDefault(u.CharacterId, committedVitals.GetValueOrDefault(u.CharacterId)) >= u.Sequence)
+                        continue;
+                    string idStr = u.CharacterId.ToString("N");
+                    pMap.Value = u.MapId;
+                    pX.Value = (double)u.PosX;
+                    pZ.Value = (double)u.PosZ;
+                    pId.Value = idStr;
+                    int rows = charCmd.ExecuteNonQuery();
+                    if (rows != 1)
+                        throw new PersistenceException("Missing character during vitals save.");
+                    written[u.CharacterId] = u.Sequence;
+                    total += rows;
+
+                    if (rows == 1 && u.CurrentHp.HasValue && u.CurrentSp.HasValue)
+                    {
+                        pHp.Value = u.CurrentHp.Value;
+                        pSp.Value = u.CurrentSp.Value;
+                        pU.Value = updatedIso;
+                        pSid.Value = idStr;
+                        if (statsCmd.ExecuteNonQuery() != 1)
+                            throw new PersistenceException("Missing stats during vitals save.");
+                    }
+                }
+
+                tx.Commit();
+                foreach (var (id, sequence) in written)
+                    committedVitals[id] = sequence;
+                return total;
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"SaveCharactersAndVitalsBatch failed: {ex.Message}", PersistenceConflict.None, ex);
             }
         }
     }

@@ -125,3 +125,19 @@ Phase 007-B implements server-authoritative Monster Definitions (`TestMonster_00
       python Tests/phase005.py
       python Tests/phase004.py
       python Tests/phase003.py
+
+## Phase 007-C — Server-Authoritative Combat System
+
+Phase 007-C implements server-authoritative click-to-target melee combat (`ICombatActor`, `CombatEngine`, `CombatCalculator` using provisional formula `max(1, ATK - DEF)` per [ADR 003](docs/ADR-003.md)), `PassiveRetaliatory` monster combat AI (`CHASE`, `ATTACK`, `DEAD` + `CombatLeashRadius = 5.5` with tangent gate-detour `RETURN`), safe-zone (`Map_A`) and non-PvP enforcement, atomic single-death & `CombatOutcome` event generation, persisted player death (`HP = 0`) with explicit `RESPAWN` to `Map_A (0, 0)` (full HP/SP restore, zero EXP/item penalty), atomic SQLite position+vitals transactions (Schema v2, no migration required), and minimal Unity combat presentation (crimson target selection ring, monster HP bars, floating damage numbers, hit flash, death tint, and temporary Respawn modal).
+
+- Optional server combat test flags: `--attack-interval-ms <int>` (default `1000`), `--monster-attack-interval-ms <int>` (default `1000`).
+- With the game server stopped, run the full Phase 007-C and Phase 003–007-B verification suites:
+
+      . .\Tools\Enter-Development.ps1
+      python Tests/phase007c.py
+      python Tests/phase007b.py
+      python Tests/phase007a.py
+      python Tests/phase006.py
+      python Tests/phase005.py
+      python Tests/phase004.py
+      python Tests/phase003.py

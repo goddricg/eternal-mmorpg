@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Eternal.Server;
+using Eternal.Server.Combat;
 using Eternal.Server.Monsters;
 using Eternal.Server.Persistence;
 using Eternal.Server.Security;
@@ -17,6 +18,8 @@ int maxCharacterSlots = ParsePositiveIntOption(args, "--max-slots", AccountProto
 int monsterSeed = ParseIntOption(args, "--monster-seed", 202607);
 int? monsterIdleMs = ParseOptionalPositiveIntOption(args, "--monster-idle-ms");
 int? monsterRespawnMs = ParseOptionalPositiveIntOption(args, "--monster-respawn-ms");
+int attackIntervalMs = ParsePositiveIntOption(args, "--attack-interval-ms", 1000);
+int monsterAttackIntervalMs = ParsePositiveIntOption(args, "--monster-attack-interval-ms", 1000);
 
 // Maintenance CLI commands: --backup <dest> or --restore <src>
 string? backupTarget = OptionalOption(args, "--backup");
@@ -79,22 +82,27 @@ var monsterOptions = new MonsterManagerOptions
     IdleMaxSeconds = monsterIdleMs.HasValue ? monsterIdleMs.Value / 1000f : 3.5f,
     RespawnDelayOverrideSeconds = monsterRespawnMs.HasValue ? monsterRespawnMs.Value / 1000f : null
 };
+var combatOptions = new CombatOptions
+{
+    PlayerAttackIntervalSeconds = attackIntervalMs / 1000f,
+    MonsterAttackIntervalSeconds = monsterAttackIntervalMs / 1000f
+};
 var serverMetrics = new ServerMetrics();
 
 WorldState? worldRef = null;
-var world = new WorldState(Log, (charId, mapId, x, z) =>
+var world = new WorldState(Log, snap =>
 {
     try
     {
-        store.SaveCharacterState(charId, mapId, x, z);
-        worldRef?.MarkPersisted(new[] { (charId, mapId, x, z) });
-        Log($"PERSIST_TRANSFER char={charId:N} map={mapId} pos=({x:F4},{z:F4})");
+        store.SaveCharacterStateAndVitals(snap, DateTime.UtcNow);
+        worldRef?.MarkPersisted(new[] { snap });
+        Log($"PERSIST_IMMEDIATE char={snap.CharacterId:N} map={snap.MapId} pos=({snap.PosX:F4},{snap.PosZ:F4}) hp={snap.CurrentHp}");
     }
     catch (PersistenceException e)
     {
-        Log($"PERSIST_ERROR transfer char={charId:N} {e.Message}");
+        Log($"PERSIST_ERROR immediate char={snap.CharacterId:N} {e.Message}");
     }
-}, monsterOptions, serverMetrics);
+}, monsterOptions, combatOptions, serverMetrics);
 worldRef = world;
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
@@ -150,7 +158,7 @@ if (Console.IsInputRedirected)
                     var dirty = world.CollectPersistenceStates(dirtyOnly: true);
                     if (dirty.Count > 0)
                     {
-                        store.SaveCharactersBatch(dirty);
+                        store.SaveCharactersAndVitalsBatch(dirty, DateTime.UtcNow);
                         world.MarkPersisted(dirty);
                     }
                     store.BackupTo(dest);
@@ -187,7 +195,7 @@ var autosaveLoop = Task.Run(async () =>
             if (dirty.Count == 0) continue;
             try
             {
-                int saved = store.SaveCharactersBatch(dirty);
+                int saved = store.SaveCharactersAndVitalsBatch(dirty, DateTime.UtcNow);
                 world.MarkPersisted(dirty);
                 Log($"AUTOSAVE count={saved}");
             }
@@ -219,7 +227,7 @@ finally
     try
     {
         var activeStates = world.CollectPersistenceStates(dirtyOnly: false);
-        int saved = store.SaveCharactersBatch(activeStates);
+        int saved = store.SaveCharactersAndVitalsBatch(activeStates, DateTime.UtcNow);
         world.MarkPersisted(activeStates);
         Log($"PERSIST_SHUTDOWN saved={saved}");
     }
@@ -286,9 +294,7 @@ async Task Serve(TcpClient peer)
                 keepCharacterLocked: true,
                 completeOutboundChannel: true,
                 out int entityId,
-                out Guid? charId,
-                out string mapId,
-                out var finalPos,
+                out var persistSnap,
                 out int worldActive);
 
             if (departingWriter != null)
@@ -297,25 +303,26 @@ async Task Serve(TcpClient peer)
                 catch { }
             }
 
-            if (detached && charId.HasValue)
+            if (detached && persistSnap.HasValue)
             {
+                var snap = persistSnap.Value;
                 try
                 {
-                    store.SaveCharacterState(charId.Value, mapId, finalPos.X, finalPos.Y);
-                    Log($"PERSIST_LEAVE char={charId.Value:N} entity={entityId} map={mapId} pos=({finalPos.X:F4},{finalPos.Y:F4}) reason={reason} worldActive={worldActive}");
+                    store.SaveCharacterStateAndVitals(snap, DateTime.UtcNow);
+                    Log($"PERSIST_LEAVE char={snap.CharacterId:N} entity={entityId} map={snap.MapId} pos=({snap.PosX:F4},{snap.PosZ:F4}) hp={snap.CurrentHp} reason={reason} worldActive={worldActive}");
                 }
                 catch (PersistenceException e)
                 {
-                    Log($"PERSIST_ERROR leave char={charId.Value:N} {e.Message}");
+                    Log($"PERSIST_ERROR leave char={snap.CharacterId:N} {e.Message}");
                 }
                 finally
                 {
-                    world.ReleaseCharacterLock(charId.Value);
+                    world.ReleaseCharacterLock(snap.CharacterId);
                 }
             }
             else if (detached)
             {
-                Log($"WORLD_DETACH {id:N} entity={entityId} map={mapId} reason={reason} worldActive={worldActive}");
+                Log($"WORLD_DETACH {id:N} entity={entityId} reason={reason} worldActive={worldActive}");
             }
         }
 
@@ -508,6 +515,10 @@ async Task Serve(TcpClient peer)
                         message == StatsProtocol.GetStatsVerb ||
                         StatsProtocol.IsForbiddenClientStatMutation(message) ||
                         MonsterProtocol.IsForbiddenClientMonsterCommand(message) ||
+                        CombatProtocol.IsForbiddenClientCombatMutation(message) ||
+                        message == CombatProtocol.CancelAttackVerb ||
+                        message == CombatProtocol.RespawnVerb ||
+                        message.StartsWith(CombatProtocol.AttackVerb + " ", StringComparison.Ordinal) ||
                         message == AccountProtocol.CharListVerb ||
                         message == AccountProtocol.EnterWorldVerb ||
                         message == AccountProtocol.LeaveWorldVerb ||
@@ -701,7 +712,7 @@ async Task Serve(TcpClient peer)
                             catch (PersistenceException e)
                             {
                                 Log($"PERSIST_ERROR enter_login_stamp char={ch.CharacterId:N} {e.Message}");
-                                world.DetachSession(id, WorldProtocol.ReasonLost, keepCharacterLocked: false, completeOutboundChannel: true, out _, out _, out _, out _, out _);
+                                world.DetachSession(id, WorldProtocol.ReasonLost, keepCharacterLocked: false, completeOutboundChannel: true, out _, out _, out _);
                                 Send(stream, AccountProtocol.FormatCharErr(AccountProtocol.ErrStorage));
                                 continue;
                             }
@@ -734,8 +745,18 @@ async Task Serve(TcpClient peer)
                         continue;
                     }
 
+                    if (CombatProtocol.IsForbiddenClientCombatMutation(message))
+                    {
+                        Log($"AUTHZ_DENY combat_cmd {id:N} account={authAccount.AccountId:N}");
+                        Send(stream, Unauthorized);
+                        continue;
+                    }
+
                     if (message == State || message == Snapshot || message == Sync ||
                         message == StatsProtocol.GetStatsVerb ||
+                        message == CombatProtocol.CancelAttackVerb ||
+                        message == CombatProtocol.RespawnVerb ||
+                        message.StartsWith(CombatProtocol.AttackVerb + " ", StringComparison.Ordinal) ||
                         message.StartsWith("MOVE ", StringComparison.Ordinal))
                     {
                         Send(stream, NotInWorld);
@@ -783,6 +804,43 @@ async Task Serve(TcpClient peer)
                 {
                     Log($"AUTHZ_DENY monster_cmd {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
                     inWorldPlayer.Enqueue(Unauthorized);
+                    continue;
+                }
+
+                if (CombatProtocol.IsForbiddenClientCombatMutation(message))
+                {
+                    Log($"AUTHZ_DENY combat_cmd {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
+                    inWorldPlayer.Enqueue(Unauthorized);
+                    continue;
+                }
+
+                if (message.StartsWith(CombatProtocol.AttackVerb + " ", StringComparison.Ordinal))
+                {
+                    world.HandleAttackIntent(id, message);
+                    continue;
+                }
+
+                if (message == CombatProtocol.CancelAttackVerb)
+                {
+                    world.HandleCancelAttack(id);
+                    continue;
+                }
+
+                if (message == CombatProtocol.RespawnVerb)
+                {
+                    world.TryRespawnPlayer(id, snap =>
+                    {
+                        try
+                        {
+                            store.SaveCharacterStateAndVitals(snap, DateTime.UtcNow);
+                            return true;
+                        }
+                        catch (PersistenceException e)
+                        {
+                            Log($"PERSIST_ERROR respawn char={snap.CharacterId:N} {e.Message}");
+                            return false;
+                        }
+                    }, out _);
                     continue;
                 }
 
@@ -836,9 +894,7 @@ async Task Serve(TcpClient peer)
                 keepCharacterLocked: true,
                 completeOutboundChannel: true,
                 out int entityId,
-                out Guid? charId,
-                out string mapId,
-                out var finalPos,
+                out var persistSnap,
                 out int worldActive);
 
             if (writerTask != null)
@@ -847,20 +903,21 @@ async Task Serve(TcpClient peer)
                 catch { }
             }
 
-            if (detached && charId.HasValue)
+            if (detached && persistSnap.HasValue)
             {
+                var snap = persistSnap.Value;
                 try
                 {
-                    store.SaveCharacterState(charId.Value, mapId, finalPos.X, finalPos.Y);
-                    Log($"PERSIST_DISCONNECT char={charId.Value:N} entity={entityId} map={mapId} pos=({finalPos.X:F4},{finalPos.Y:F4}) reason={disconnectReason} worldActive={worldActive}");
+                    store.SaveCharacterStateAndVitals(snap, DateTime.UtcNow);
+                    Log($"PERSIST_DISCONNECT char={snap.CharacterId:N} entity={entityId} map={snap.MapId} pos=({snap.PosX:F4},{snap.PosZ:F4}) hp={snap.CurrentHp} reason={disconnectReason} worldActive={worldActive}");
                 }
                 catch (PersistenceException e)
                 {
-                    Log($"PERSIST_ERROR disconnect char={charId.Value:N} {e.Message}");
+                    Log($"PERSIST_ERROR disconnect char={snap.CharacterId:N} {e.Message}");
                 }
                 finally
                 {
-                    world.ReleaseCharacterLock(charId.Value);
+                    world.ReleaseCharacterLock(snap.CharacterId);
                 }
             }
         }

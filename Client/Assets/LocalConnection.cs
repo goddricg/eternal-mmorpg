@@ -34,6 +34,12 @@ public enum NetworkEventKind
     MonsterSpawn,
     MonsterUpdate,
     MonsterDespawn,
+    CombatTarget,
+    CombatDamage,
+    CombatDeath,
+    CombatHp,
+    PlayerRespawn,
+    CombatError,
     LegacyPos,
     MoveRejected,
     AuthRequired,
@@ -53,6 +59,11 @@ public sealed class NetworkEvent
     public CharacterStatsSnapshot Stats { get; }
     public MonsterSnapshot Monster { get; }
     public MonsterDespawnNotice MonsterDespawn { get; }
+    public CombatTargetNotice CombatTarget { get; }
+    public CombatDamageNotice CombatDamage { get; }
+    public CombatDeathNotice CombatDeath { get; }
+    public CombatHpNotice CombatHp { get; }
+    public PlayerRespawnNotice PlayerRespawn { get; }
     public string Code { get; }
     public int Count { get; }
     public int MaxSlots { get; }
@@ -69,6 +80,11 @@ public sealed class NetworkEvent
         CharacterStatsSnapshot stats = null,
         MonsterSnapshot monster = null,
         MonsterDespawnNotice monsterDespawn = null,
+        CombatTargetNotice combatTarget = null,
+        CombatDamageNotice combatDamage = null,
+        CombatDeathNotice combatDeath = null,
+        CombatHpNotice combatHp = null,
+        PlayerRespawnNotice playerRespawn = null,
         string code = null,
         int count = 0,
         int maxSlots = 0)
@@ -84,6 +100,11 @@ public sealed class NetworkEvent
         Stats = stats;
         Monster = monster;
         MonsterDespawn = monsterDespawn;
+        CombatTarget = combatTarget;
+        CombatDamage = combatDamage;
+        CombatDeath = combatDeath;
+        CombatHp = combatHp;
+        PlayerRespawn = playerRespawn;
         Code = code;
         Count = count;
         MaxSlots = maxSlots;
@@ -113,6 +134,12 @@ public sealed class NetworkEvent
     public static NetworkEvent CreateMonsterSpawn(MonsterSnapshot monster) => new NetworkEvent(NetworkEventKind.MonsterSpawn, monster: monster);
     public static NetworkEvent CreateMonsterUpdate(MonsterSnapshot monster) => new NetworkEvent(NetworkEventKind.MonsterUpdate, monster: monster);
     public static NetworkEvent CreateMonsterDespawn(MonsterDespawnNotice notice) => new NetworkEvent(NetworkEventKind.MonsterDespawn, monsterDespawn: notice);
+    public static NetworkEvent CreateCombatTarget(CombatTargetNotice notice) => new NetworkEvent(NetworkEventKind.CombatTarget, combatTarget: notice);
+    public static NetworkEvent CreateCombatDamage(CombatDamageNotice notice) => new NetworkEvent(NetworkEventKind.CombatDamage, combatDamage: notice);
+    public static NetworkEvent CreateCombatDeath(CombatDeathNotice notice) => new NetworkEvent(NetworkEventKind.CombatDeath, combatDeath: notice);
+    public static NetworkEvent CreateCombatHp(CombatHpNotice notice) => new NetworkEvent(NetworkEventKind.CombatHp, combatHp: notice);
+    public static NetworkEvent CreatePlayerRespawn(PlayerRespawnNotice notice) => new NetworkEvent(NetworkEventKind.PlayerRespawn, playerRespawn: notice);
+    public static NetworkEvent CreateCombatError(string code) => new NetworkEvent(NetworkEventKind.CombatError, code: code);
     public static NetworkEvent CreateLegacyPos(string line) => new NetworkEvent(NetworkEventKind.LegacyPos, code: line);
     public static NetworkEvent CreateMoveRejected() => new NetworkEvent(NetworkEventKind.MoveRejected);
     public static NetworkEvent CreateAuthRequired() => new NetworkEvent(NetworkEventKind.AuthRequired);
@@ -169,6 +196,9 @@ public sealed class LocalConnection : MonoBehaviour
             ? AccountProtocol.EnterWorldVerb
             : $"{AccountProtocol.EnterWorldVerb} {characterId}");
     public void LeaveWorld() => EnqueueCommand(AccountProtocol.LeaveWorldVerb);
+    public void Attack(int targetEntityId, int targetGeneration) => EnqueueCommand(CombatProtocol.FormatAttack(targetEntityId, targetGeneration));
+    public void CancelAttack() => EnqueueCommand(CombatProtocol.CancelAttackVerb);
+    public void Respawn() => EnqueueCommand(CombatProtocol.RespawnVerb);
 
     public void Walk(string map, int generation, Vector3 point)
     {
@@ -459,6 +489,36 @@ public sealed class LocalConnection : MonoBehaviour
                 if (MonsterProtocol.TryParseDespawn(line, out var monsterDespawn))
                 {
                     inbox.Enqueue(NetworkEvent.CreateMonsterDespawn(monsterDespawn));
+                    continue;
+                }
+                if (CombatProtocol.TryParseTarget(line, out var combatTarget))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCombatTarget(combatTarget));
+                    continue;
+                }
+                if (CombatProtocol.TryParseDamage(line, out var combatDamage))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCombatDamage(combatDamage));
+                    continue;
+                }
+                if (CombatProtocol.TryParseDeath(line, out var combatDeath))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCombatDeath(combatDeath));
+                    continue;
+                }
+                if (CombatProtocol.TryParseHp(line, out var combatHp))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCombatHp(combatHp));
+                    continue;
+                }
+                if (CombatProtocol.TryParseRespawn(line, out var playerRespawn))
+                {
+                    inbox.Enqueue(NetworkEvent.CreatePlayerRespawn(playerRespawn));
+                    continue;
+                }
+                if (CombatProtocol.TryParseCombatErr(line, out var combatErr))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateCombatError(combatErr));
                     continue;
                 }
                 if (line.StartsWith("POS ", StringComparison.Ordinal))

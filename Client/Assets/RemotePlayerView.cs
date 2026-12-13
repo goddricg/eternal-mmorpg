@@ -18,6 +18,9 @@ internal sealed class RemotePlayerView : IDisposable
     public Vector3 ServerPosition { get; private set; }
     public Vector3 ServerTarget { get; private set; }
     public bool ServerMoving { get; private set; }
+    public int CurrentHp { get; private set; } = -1;
+    public int MaxHp { get; private set; }
+    public bool IsDead { get; private set; }
     public Vector3 VisualPosition => renderer != null ? renderer.transform.position : ServerPosition;
     public float TotalVisualTravel { get; private set; }
 
@@ -25,6 +28,8 @@ internal sealed class RemotePlayerView : IDisposable
     private readonly Transform shadow;
     private Vector3 facing = Vector3.back;
     private float lastUpdateTime;
+    private float hitFlashTimer;
+    private float attackPulseTimer;
     private bool disposed;
 
     public RemotePlayerView(EntitySnapshot initial, Sprite front, Material shadowMaterial)
@@ -89,12 +94,30 @@ internal sealed class RemotePlayerView : IDisposable
         lastUpdateTime = Time.unscaledTime;
     }
 
+    public void ApplyHpState(int currentHp, int maxHp, bool isDead)
+    {
+        if (disposed) return;
+        CurrentHp = currentHp;
+        MaxHp = maxHp;
+        IsDead = isDead;
+    }
+
+    public void TriggerHitFlash()
+    {
+        if (!disposed) hitFlashTimer = 0.18f;
+    }
+
+    public void TriggerAttackVisual()
+    {
+        if (!disposed) attackPulseTimer = 0.14f;
+    }
+
     public void TickVisual(float dt, Camera view, Sprite front, Sprite back)
     {
         if (disposed || renderer == null || view == null) return;
 
         Vector3 estimated = ServerPosition;
-        if (ServerMoving)
+        if (ServerMoving && !IsDead)
         {
             float extrap = Mathf.Clamp(Time.unscaledTime - lastUpdateTime, 0f, MaxExtrapolationSeconds);
             estimated = Vector3.MoveTowards(ServerPosition, ServerTarget, Protocol.MoveSpeed * extrap);
@@ -118,12 +141,23 @@ internal sealed class RemotePlayerView : IDisposable
         }
 
         TotalVisualTravel += Vector3.Distance(current, next);
+        hitFlashTimer = Mathf.Max(0f, hitFlashTimer - dt);
+        attackPulseTimer = Mathf.Max(0f, attackPulseTimer - dt);
+
         renderer.transform.position = next;
+        renderer.transform.localScale = attackPulseTimer > 0f ? Vector3.one * 1.1f : Vector3.one;
         if (shadow != null) shadow.position = next;
 
         renderer.transform.rotation = view.transform.rotation;
         renderer.flipX = Vector3.Dot(facing, view.transform.right) < 0f;
         renderer.sprite = Vector3.Dot(facing, view.transform.forward) > 0.2f ? back : front;
+
+        if (IsDead)
+            renderer.color = new Color(0.45f, 0.45f, 0.48f, 0.72f);
+        else if (hitFlashTimer > 0f)
+            renderer.color = Color.Lerp(Color.white, new Color(1f, 0.35f, 0.35f, 1f), hitFlashTimer / 0.18f);
+        else
+            renderer.color = Color.white;
     }
 
     public void Dispose()
