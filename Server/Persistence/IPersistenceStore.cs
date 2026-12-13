@@ -1,0 +1,22 @@
+namespace Eternal.Server.Persistence;
+
+// Provider-agnostic persistence contract isolating gameplay logic from the underlying database engine.
+internal interface IPersistenceStore
+{
+    string ProviderName { get; }
+    int SchemaVersion { get; }
+
+    void InitializeAndMigrate();
+    AccountRecord? FindAccountByUsername(string username);
+    AccountRecord CreateAccount(string username, string passwordHash, DateTime utcNow);
+    void UpdateAccountLastLogin(Guid accountId, DateTime utcNow);
+
+    IReadOnlyList<CharacterRecord> ListCharactersByAccount(Guid accountId);
+    CharacterRecord? FindCharacterById(Guid characterId);
+    CharacterRecord CreateCharacter(Guid accountId, string name, string mapId, float posX, float posZ, int maxSlots, DateTime utcNow);
+    void SaveCharacterState(Guid characterId, string mapId, float posX, float posZ, DateTime? lastLoginUtc = null);
+    int SaveCharactersBatch(IReadOnlyList<(Guid CharacterId, string MapId, float PosX, float PosZ)> updates);
+
+    void BackupTo(string destinationPath);
+    void Checkpoint();
+}

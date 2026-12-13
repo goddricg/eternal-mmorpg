@@ -1,21 +1,25 @@
 using System.Diagnostics;
+using System.Numerics;
 using Eternal.Shared;
 
-// Server-authoritative world state owning all sessions, entities, map memberships, and tick updates.
+// Server-authoritative world state owning all in-world entities, map memberships, active character locks, and tick updates.
 internal sealed class WorldState
 {
     private readonly object gate = new();
     private readonly Dictionary<Guid, Player> bySession = new();
     private readonly Dictionary<int, Player> byEntityId = new();
+    private readonly HashSet<Guid> lockedCharacters = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Action<string> log;
+    private readonly Action<Guid, string, float, float>? onTransferPersist;
     private double lastStepSeconds;
     private int nextEntityId;
     private long tick;
 
-    public WorldState(Action<string> log)
+    public WorldState(Action<string> log, Action<Guid, string, float, float>? onTransferPersist = null)
     {
         this.log = log;
+        this.onTransferPersist = onTransferPersist;
     }
 
     public int ActiveCount
@@ -23,13 +27,36 @@ internal sealed class WorldState
         get { lock (gate) return bySession.Count; }
     }
 
-    public Player AddSession(Guid sessionId, Action disconnectSlowPeer, out int activeCount)
+    public bool IsCharacterLocked(Guid characterId)
     {
+        lock (gate) return lockedCharacters.Contains(characterId);
+    }
+
+    public (Map Map, Vector2 Position, bool Sanitized) ValidateRestoreLocation(string mapId, float x, float z)
+    {
+        if (Map.All.TryGetValue(mapId, out var map) &&
+            WorldProtocol.IsFinite(x) && WorldProtocol.IsFinite(z))
+        {
+            var point = new Vector2(x, z);
+            if (map.SafeSpawn(point))
+                return (map, point, false);
+            if (map.Contains(point) && map.AtGate(point))
+                return (map, map.Spawn, true);
+        }
+        var fallback = Map.All["Map_A"];
+        return (fallback, fallback.Spawn, true);
+    }
+
+    // Legacy unauthenticated mode (Phase 003/004/005 regression only).
+    public Player AddLegacySession(Guid sessionId, Action disconnectSlowPeer, out int activeCount)
+    {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        Player player;
         lock (gate)
         {
-            StepAllLocked();
+            persistAfterLock = StepAllLocked();
             int entityId = ++nextEntityId;
-            var player = new Player(entityId, sessionId, disconnectSlowPeer);
+            player = new Player(entityId, sessionId, disconnectSlowPeer);
             if (!bySession.TryAdd(sessionId, player) || !byEntityId.TryAdd(entityId, player))
                 throw new InvalidOperationException("Duplicate session or entity id.");
             tick++;
@@ -41,80 +68,273 @@ internal sealed class WorldState
             }
             player.MarkBroadcasted();
             activeCount = bySession.Count;
-            return player;
         }
+        DispatchTransferPersistence(persistAfterLock);
+        return player;
     }
 
-    public bool RemoveSession(Guid sessionId, string reason, out int entityId, out string mapId, out int activeCount)
+    // Phase 006 authenticated world entry with atomic duplicate-character login lock and immediate snapshot.
+    public bool TryAddPersistentSession(
+        Guid sessionId,
+        Guid accountId,
+        Guid characterId,
+        string characterName,
+        string savedMapId,
+        float savedX,
+        float savedZ,
+        Action disconnectSlowPeer,
+        out Player? player,
+        out int activeCount,
+        out bool sanitized)
     {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
         lock (gate)
         {
-            StepAllLocked();
+            persistAfterLock = StepAllLocked();
+            if (bySession.ContainsKey(sessionId) || !lockedCharacters.Add(characterId))
+            {
+                player = null;
+                activeCount = bySession.Count;
+                sanitized = false;
+                return false;
+            }
+
+            var (map, pos, wasSanitized) = ValidateRestoreLocation(savedMapId, savedX, savedZ);
+            sanitized = wasSanitized;
+            if (wasSanitized)
+                log($"SANITIZE_SPAWN char={characterId:N} raw={savedMapId}({savedX:F4},{savedZ:F4}) -> {map.Id}({pos.X:F4},{pos.Y:F4})");
+
+            int entityId = ++nextEntityId;
+            player = new Player(entityId, sessionId, disconnectSlowPeer, map, pos, characterName, accountId, characterId)
+            {
+                SyncEnabled = true
+            };
+            if (!bySession.TryAdd(sessionId, player) || !byEntityId.TryAdd(entityId, player))
+            {
+                lockedCharacters.Remove(characterId);
+                throw new InvalidOperationException("Duplicate session or entity id.");
+            }
+
+            tick++;
+            string spawnLine = player.FormatSpawn(tick);
+            foreach (var peer in bySession.Values)
+            {
+                if (peer.EntityId != player.EntityId && peer.SyncEnabled && peer.Map.Id == player.Map.Id)
+                    peer.Enqueue(spawnLine);
+            }
+
+            player.Enqueue(AccountProtocol.FormatWorldEntered(entityId, characterId, characterName, map.Id, pos.X, pos.Y));
+            EnqueueFullSnapshotLocked(player, tick);
+            player.MarkBroadcasted();
+            activeCount = bySession.Count;
+        }
+        DispatchTransferPersistence(persistAfterLock);
+        return true;
+    }
+
+    // Removes session from live world while optionally holding characterId lock until persistence flush completes.
+    public bool DetachSession(
+        Guid sessionId,
+        string reason,
+        bool keepCharacterLocked,
+        bool completeOutboundChannel,
+        out int entityId,
+        out Guid? characterId,
+        out string mapId,
+        out Vector2 finalPosition,
+        out int activeCount)
+    {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        bool removed;
+        lock (gate)
+        {
+            persistAfterLock = StepAllLocked();
             if (!bySession.Remove(sessionId, out var player))
             {
                 entityId = 0;
+                characterId = null;
                 mapId = string.Empty;
+                finalPosition = Vector2.Zero;
                 activeCount = bySession.Count;
-                return false;
+                removed = false;
             }
-            byEntityId.Remove(player.EntityId);
-            player.Outbound.Writer.TryComplete();
-            entityId = player.EntityId;
-            mapId = player.Map.Id;
-            tick++;
-            string despawnLine = WorldProtocol.FormatDespawn(player.EntityId, player.Map.Id, reason, tick);
-            foreach (var peer in bySession.Values)
+            else
             {
-                if (peer.SyncEnabled && peer.Map.Id == player.Map.Id)
-                    peer.Enqueue(despawnLine);
+                byEntityId.Remove(player.EntityId);
+                if (completeOutboundChannel)
+                    player.Outbound.Writer.TryComplete();
+                entityId = player.EntityId;
+                characterId = player.CharacterId;
+                mapId = player.Map.Id;
+                finalPosition = player.Position;
+                if (characterId.HasValue && !keepCharacterLocked)
+                    lockedCharacters.Remove(characterId.Value);
+
+                tick++;
+                string despawnLine = WorldProtocol.FormatDespawn(player.EntityId, player.Map.Id, reason, tick);
+                foreach (var peer in bySession.Values)
+                {
+                    if (peer.SyncEnabled && peer.Map.Id == player.Map.Id)
+                        peer.Enqueue(despawnLine);
+                }
+                activeCount = bySession.Count;
+                removed = true;
             }
-            activeCount = bySession.Count;
-            return true;
+        }
+        DispatchTransferPersistence(persistAfterLock);
+        return removed;
+    }
+
+    public void ReleaseCharacterLock(Guid characterId)
+    {
+        lock (gate)
+        {
+            lockedCharacters.Remove(characterId);
+        }
+    }
+
+    public List<(Guid CharacterId, string MapId, float PosX, float PosZ)> CollectPersistenceStates(bool dirtyOnly)
+    {
+        lock (gate)
+        {
+            var result = new List<(Guid, string, float, float)>();
+            foreach (var player in bySession.Values)
+            {
+                if (!player.CharacterId.HasValue) continue;
+                if (dirtyOnly && !player.NeedsPersistence) continue;
+                result.Add((player.CharacterId.Value, player.Map.Id, player.Position.X, player.Position.Y));
+            }
+            return result;
+        }
+    }
+
+    public void MarkPersisted(IReadOnlyList<(Guid CharacterId, string MapId, float PosX, float PosZ)> saved)
+    {
+        if (saved.Count == 0) return;
+        lock (gate)
+        {
+            foreach (var item in saved)
+            {
+                foreach (var player in bySession.Values)
+                {
+                    if (player.CharacterId == item.CharacterId)
+                    {
+                        player.MarkPersisted(item.MapId, new Vector2(item.PosX, item.PosZ));
+                        break;
+                    }
+                }
+            }
         }
     }
 
     public bool EnableSync(Guid sessionId)
     {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        bool ok;
         lock (gate)
         {
-            StepAllLocked();
-            if (!bySession.TryGetValue(sessionId, out var player)) return false;
-            player.SyncEnabled = true;
-            tick++;
-            EnqueueFullSnapshotLocked(player, tick);
-            player.MarkBroadcasted();
-            return true;
+            persistAfterLock = StepAllLocked();
+            if (!bySession.TryGetValue(sessionId, out var player))
+            {
+                ok = false;
+            }
+            else
+            {
+                player.SyncEnabled = true;
+                tick++;
+                EnqueueFullSnapshotLocked(player, tick);
+                player.MarkBroadcasted();
+                ok = true;
+            }
         }
+        DispatchTransferPersistence(persistAfterLock);
+        return ok;
     }
 
     public bool SendSnapshot(Guid sessionId)
     {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        bool ok;
         lock (gate)
         {
-            StepAllLocked();
-            if (!bySession.TryGetValue(sessionId, out var player)) return false;
-            tick++;
-            EnqueueFullSnapshotLocked(player, tick);
-            player.MarkBroadcasted();
-            return true;
+            persistAfterLock = StepAllLocked();
+            if (!bySession.TryGetValue(sessionId, out var player))
+            {
+                ok = false;
+            }
+            else
+            {
+                tick++;
+                EnqueueFullSnapshotLocked(player, tick);
+                player.MarkBroadcasted();
+                ok = true;
+            }
         }
+        DispatchTransferPersistence(persistAfterLock);
+        return ok;
     }
 
     // Legacy Phase 004 request-response path (Base TCP v1 mode).
     public string HandleBaseStateOrMove(Guid sessionId, string request)
     {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        string response;
         lock (gate)
         {
-            StepAllLocked();
+            persistAfterLock = StepAllLocked();
             if (!bySession.TryGetValue(sessionId, out var player))
-                return Protocol.InvalidMove;
-            if (request == Protocol.State)
-                return player.FormatPos();
-            if (!player.TrySetTarget(request))
-                return Protocol.InvalidMove;
-            if (player.HasBroadcastDelta())
+            {
+                response = Protocol.InvalidMove;
+            }
+            else if (request == Protocol.State)
+            {
+                response = player.FormatPos();
+            }
+            else if (!player.TrySetTarget(request))
+            {
+                response = Protocol.InvalidMove;
+            }
+            else
+            {
+                if (player.HasBroadcastDelta())
+                {
+                    tick++;
+                    string updateLine = player.FormatUpdate(tick);
+                    foreach (var peer in bySession.Values)
+                    {
+                        if (peer.EntityId != player.EntityId && peer.SyncEnabled && peer.Map.Id == player.Map.Id)
+                            peer.Enqueue(updateLine);
+                    }
+                    player.MarkBroadcasted();
+                }
+                response = player.FormatPos();
+            }
+        }
+        DispatchTransferPersistence(persistAfterLock);
+        return response;
+    }
+
+    // Phase 005/006 multiplayer sync mode MOVE path.
+    public bool HandleSyncMove(Guid sessionId, string request)
+    {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        bool ok;
+        lock (gate)
+        {
+            persistAfterLock = StepAllLocked();
+            if (!bySession.TryGetValue(sessionId, out var player))
+            {
+                ok = false;
+            }
+            else if (!player.TrySetTarget(request))
+            {
+                player.Enqueue(Protocol.InvalidMove);
+                ok = false;
+            }
+            else
             {
                 tick++;
+                player.Enqueue(player.FormatSelf(tick));
                 string updateLine = player.FormatUpdate(tick);
                 foreach (var peer in bySession.Values)
                 {
@@ -122,63 +342,54 @@ internal sealed class WorldState
                         peer.Enqueue(updateLine);
                 }
                 player.MarkBroadcasted();
+                ok = true;
             }
-            return player.FormatPos();
         }
-    }
-
-    // Phase 005 multiplayer sync mode MOVE path.
-    public bool HandleSyncMove(Guid sessionId, string request)
-    {
-        lock (gate)
-        {
-            StepAllLocked();
-            if (!bySession.TryGetValue(sessionId, out var player)) return false;
-            if (!player.TrySetTarget(request))
-            {
-                player.Enqueue(Protocol.InvalidMove);
-                return false;
-            }
-            tick++;
-            player.Enqueue(player.FormatSelf(tick));
-            string updateLine = player.FormatUpdate(tick);
-            foreach (var peer in bySession.Values)
-            {
-                if (peer.EntityId != player.EntityId && peer.SyncEnabled && peer.Map.Id == player.Map.Id)
-                    peer.Enqueue(updateLine);
-            }
-            player.MarkBroadcasted();
-            return true;
-        }
+        DispatchTransferPersistence(persistAfterLock);
+        return ok;
     }
 
     public string? GetPosLine(Guid sessionId)
     {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        string? pos;
         lock (gate)
         {
-            StepAllLocked();
-            return bySession.TryGetValue(sessionId, out var player) ? player.FormatPos() : null;
+            persistAfterLock = StepAllLocked();
+            pos = bySession.TryGetValue(sessionId, out var player) ? player.FormatPos() : null;
         }
+        DispatchTransferPersistence(persistAfterLock);
+        return pos;
     }
 
     public void StepTick()
     {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
         lock (gate)
         {
-            StepAllLocked();
+            persistAfterLock = StepAllLocked();
         }
+        DispatchTransferPersistence(persistAfterLock);
     }
 
-    private void StepAllLocked()
+    private void DispatchTransferPersistence(List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? transfers)
+    {
+        if (transfers == null || onTransferPersist == null) return;
+        foreach (var item in transfers)
+            onTransferPersist(item.CharacterId, item.MapId, item.PosX, item.PosZ);
+    }
+
+    private List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? StepAllLocked()
     {
         double now = clock.Elapsed.TotalSeconds;
         double delta = now - lastStepSeconds;
         lastStepSeconds = now;
-        if (delta <= 0d || bySession.Count == 0) return;
+        if (delta <= 0d || bySession.Count == 0) return null;
 
         float elapsed = (float)delta;
         List<(Player Player, Map OldMap)>? transfers = null;
         List<Player>? changed = null;
+        List<(Guid, string, float, float)>? persistTransfers = null;
 
         // Phase 1: Advance authoritative movement & map transfers for every player.
         foreach (var player in bySession.Values)
@@ -189,6 +400,11 @@ internal sealed class WorldState
                 transfers ??= new List<(Player, Map)>();
                 transfers.Add((player, oldMap));
                 log($"TRANSFER {player.SessionId:N} {player.Generation} {player.Map.Id}");
+                if (player.CharacterId.HasValue)
+                {
+                    persistTransfers ??= new List<(Guid, string, float, float)>();
+                    persistTransfers.Add((player.CharacterId.Value, player.Map.Id, player.Position.X, player.Position.Y));
+                }
             }
             else if (player.HasBroadcastDelta())
             {
@@ -197,7 +413,7 @@ internal sealed class WorldState
             }
         }
 
-        if (transfers == null && changed == null) return;
+        if (transfers == null && changed == null) return null;
         tick++;
 
         HashSet<int>? transferredIds = null;
@@ -221,7 +437,6 @@ internal sealed class WorldState
                     }
                     else if (peer.Map.Id == mover.Map.Id && !transferredIds.Contains(peer.EntityId))
                     {
-                        // Peers that also transferred into mover.Map this tick receive mover inside their destination snapshot.
                         peer.Enqueue(spawnLine);
                     }
                 }
@@ -256,6 +471,8 @@ internal sealed class WorldState
                 mover.MarkBroadcasted();
             }
         }
+
+        return persistTransfers;
     }
 
     private void EnqueueFullSnapshotLocked(Player target, long snapshotTick)
