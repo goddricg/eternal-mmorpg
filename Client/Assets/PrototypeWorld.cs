@@ -34,6 +34,13 @@ public sealed class PrototypeWorld : MonoBehaviour
     private string localCharacterId = string.Empty;
     private string localTag = string.Empty;
     private CharacterStatsSnapshot localStats;
+    private ProgressNotice experience;
+    private string expFeedback;
+    private float expFeedbackUntil;
+    private float levelGlowUntil;
+    private int levelGlowLevel;
+    private bool expTesting;
+    private bool expUiObserved;
     private Vector3 localServerPos, localServerTarget;
     private bool localMoving;
     private float localLastUpdateTime;
@@ -186,7 +193,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         mpRole = ArgValue(args, "--mp-role");
         authTesting = Array.IndexOf(args, "--auth-test") >= 0;
         monsterTesting = Array.IndexOf(args, "--monster-test") >= 0;
-        combatTesting = Array.IndexOf(args, "--combat-test") >= 0;
+        expTesting = Array.IndexOf(args, "--exp-test") >= 0;
+        combatTesting = expTesting || Array.IndexOf(args, "--combat-test") >= 0;
         authTestUser = ArgValue(args, "--auth-user");
         authTestPass = ArgValue(args, "--auth-pass");
         authTestChar = ArgValue(args, "--auth-char");
@@ -240,6 +248,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         localEntityId = 0;
         localTag = string.Empty;
         localStats = null;
+        experience = null;
+        expFeedbackUntil = levelGlowUntil = 0;
         localDead = false;
         localHitFlash = 0f;
         localAttackPulse = 0f;
@@ -367,6 +377,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 case NetworkEventKind.WorldEntered:
                     localEntityId = evt.WorldEntry.EntityId;
                     localCharacterId = evt.WorldEntry.CharacterId;
+                    link.SubscribeExperience();
                     localTag = evt.WorldEntry.Name;
                     screenState = ClientScreenState.InWorld;
                     uiFeedback = string.Empty;
@@ -380,6 +391,21 @@ public sealed class PrototypeWorld : MonoBehaviour
                     link.RequestCharList();
                     break;
 
+                case NetworkEventKind.Experience:
+                    if (evt.Experience.CharacterId != localCharacterId) break;
+                    experience = evt.Experience;
+                    if (experience.Gain > 0)
+                    {
+                        expFeedback = $"+{experience.Gain} EXP";
+                        if (experience.Levels > 0)
+                        {
+                            expFeedback += $"   Level up! Lv {experience.Level}";
+                            levelGlowUntil = Time.unscaledTime + 4f;
+                            levelGlowLevel = experience.Level;
+                        }
+                        expFeedbackUntil = Time.unscaledTime + 3f;
+                    }
+                    break;
                 case NetworkEventKind.CharacterStats:
                     localStats = evt.Stats;
                     localDead = localStats.CurrentHp <= 0;
@@ -393,6 +419,11 @@ public sealed class PrototypeWorld : MonoBehaviour
 
                 case NetworkEventKind.StorageError:
                     uiFeedback = "Server storage error occurred.";
+                    if (screenState == ClientScreenState.InWorld)
+                    {
+                        expFeedback = "Storage error. Check after relog.";
+                        expFeedbackUntil = Time.unscaledTime + 5f;
+                    }
                     break;
 
                 case NetworkEventKind.MapChange:
@@ -1007,7 +1038,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             Vector2 screen = mouse.position.ReadValue();
             bool inHud = screen.x <= 360 && screen.y >= Screen.height - 114;
-            bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 234;
+            bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 292;
             if (!inHud && !inStats)
             {
                 if (TryPickMonster(screen, out var clickedMonster))
@@ -1474,6 +1505,17 @@ public sealed class PrototypeWorld : MonoBehaviour
                 break;
 
             case 5:
+                if (expTesting)
+                {
+                    if (expUiObserved && experience != null && experience.Level == 1 &&
+                        experience.Exp == observedDeathEvents * 25 && !monsters.ContainsKey(combatTargetId))
+                    {
+                        Debug.Log($"EXP_UI gain={experience.Gain} exp={experience.Exp}");
+                        expUiObserved = false;
+                        combatStage = 4;
+                    }
+                    return;
+                }
                 if (observedDeathEvents >= 1 && observedDamageEvents >= 2)
                 {
                     Debug.Log($"COMBAT_TEST PASS user={authTestUser} target={combatTargetId} dmgEvents={observedDamageEvents} deathEvents={observedDeathEvents} dupEvents={observedDuplicateEvents} localHp={(localStats != null ? localStats.CurrentHp : -1)}");
@@ -1555,6 +1597,39 @@ public sealed class PrototypeWorld : MonoBehaviour
             GUI.Label(new Rect(screen.x - 50f, Screen.height - screen.y - 16f, 100f, 26f), ft.Text, style);
         }
         GUI.contentColor = prevColor;
+    }
+
+    private void DrawLevelUp()
+    {
+        float remaining = levelGlowUntil - Time.unscaledTime;
+        if (remaining <= 0 || player == null || screenState != ClientScreenState.InWorld) return;
+        float age = 4f - remaining;
+        var original = GUI.color;
+        float alpha = Mathf.Clamp01(remaining * 2f);
+        var pos = view.WorldToScreenPoint(player.transform.position);
+        if (pos.z > 0 && age < 2f)
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                float t = Mathf.Clamp01((age - (i % 4) * 0.09f) / 1.7f);
+                float angle = i * Mathf.PI / 12f + t * 2f;
+                float radius = 25f + 55f * Mathf.Sin(t * Mathf.PI);
+                float x = pos.x + radius * Mathf.Cos(angle);
+                float y = Screen.height - pos.y + radius * .35f * Mathf.Sin(angle) - 145f * t;
+                GUI.color = new Color(1f, .82f, .25f, Mathf.Sin(t * Mathf.PI));
+                GUI.DrawTexture(new Rect(x - 1, y - 7, 2, 14), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(x - 4, y - 1, 8, 2), Texture2D.whiteTexture);
+            }
+        }
+        var rect = new Rect((Screen.width - 300) / 2f, 66, 300, 54);
+        GUI.color = new Color(.08f, .055f, .025f, .88f * alpha);
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        GUI.color = new Color(1f, .83f, .34f, alpha);
+        var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter,
+            fontSize = 24, fontStyle = FontStyle.Bold };
+        style.normal.textColor = Color.white;
+        GUI.Label(rect, $"LEVEL UP!   Lv {levelGlowLevel}", style);
+        GUI.color = original;
     }
 
     private void OnGUI()
@@ -1643,14 +1718,41 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             string cls = CharacterClassCatalog.DisplayNameOf(localStats.ClassId);
             string deadTag = localDead ? " [DEAD]" : string.Empty;
-            GUI.Box(new Rect(12, 118, 256, 110), "");
+            GUI.Box(new Rect(12, 118, 256, 168), "");
             GUI.Label(new Rect(22, 122, 238, 20), $"{localTag}  [{cls}]  Lv {localStats.Level}{deadTag}");
             GUI.Label(new Rect(22, 142, 238, 20), $"HP {localStats.CurrentHp}/{localStats.MaxHp}   SP {localStats.CurrentSp}/{localStats.MaxSp}");
             GUI.Label(new Rect(22, 162, 238, 20), $"STR {localStats.Base.Str}   AGI {localStats.Base.Agi}   VIT {localStats.Base.Vit}");
             GUI.Label(new Rect(22, 182, 238, 20), $"INT {localStats.Base.Int}   DEX {localStats.Base.Dex}   LUK {localStats.Base.Luk}");
             GUI.Label(new Rect(22, 202, 238, 20), $"ATK {localStats.Derived.Attack}   DEF {localStats.Derived.Defense}  (Debug)");
+            if (experience != null && experience.Level == localStats.Level)
+            {
+                string progress = experience.Required == 0 ? "MAX" : $"{experience.Exp} / {experience.Required}";
+                GUI.Label(new Rect(22, 222, 238, 20), "Base EXP  " + progress);
+                float fraction = experience.Required == 0 ? 1f : (float)experience.Exp / experience.Required;
+                var color = GUI.color;
+                GUI.color = new Color(0.1f, 0.15f, 0.22f);
+                GUI.DrawTexture(new Rect(22, 245, 234, 7), Texture2D.whiteTexture);
+                GUI.color = new Color(0.35f, 0.92f, 0.76f);
+                GUI.DrawTexture(new Rect(22, 245, 234 * fraction, 7), Texture2D.whiteTexture);
+                GUI.color = color;
+                if (Time.unscaledTime < expFeedbackUntil)
+                {
+                    GUI.Label(new Rect(22, 256, 238, 22), expFeedback);
+                    if (expTesting && Event.current.type == EventType.Repaint)
+                    {
+                        expUiObserved = experience.Exp == observedDeathEvents * 25;
+                        if (experience.Levels > 0 && combatStage == 5)
+                        {
+                            Debug.Log($"EXP_UI PASS {expFeedback} progress={progress} hp={localStats.CurrentHp}/{localStats.MaxHp} sp={localStats.CurrentSp}/{localStats.MaxSp}");
+                            combatStage = 6;
+                            Application.Quit();
+                        }
+                    }
+                }
+            }
         }
 
+        DrawLevelUp();
         if (!string.IsNullOrEmpty(combatStatusBanner) && screenState == ClientScreenState.InWorld)
         {
             GUI.Box(new Rect(Screen.width * 0.5f - 140f, 14f, 280f, 28f), combatStatusBanner);

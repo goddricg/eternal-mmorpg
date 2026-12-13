@@ -141,7 +141,7 @@ namespace Eternal.Shared
 
         private static readonly string[] ForbiddenClientVerbs =
         {
-            "SET_STAT", "SET_HP", "SET_SP", "SET_LEVEL", "ADD_STAT", "STAT_MOD", "STATS"
+            "SET_STAT", "SET_HP", "SET_SP", "SET_LEVEL", "ADD_STAT", "STAT_MOD", "STATS", "EXP", "ADD_EXP", "SET_EXP", "GAIN_EXP", "LEVEL_UP", "REWARD", "CLAIM_REWARD", "GRANT_REWARD", "EXP_GAIN", "PROGRESSION_STATE"
         };
 
         public static bool IsForbiddenClientStatMutation(string message)

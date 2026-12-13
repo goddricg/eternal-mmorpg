@@ -21,6 +21,8 @@ internal sealed class MonsterInstance : ICombatActor
     public Vector2 SpawnPosition { get; }
     public Vector2 CurrentPosition { get; private set; }
     public Vector2 MovementTarget { get; private set; }
+    // Lifetime is exactly one spawn. Dictionary order preserves first hit for rounding ties.
+    public Dictionary<Guid, (Guid Account, int Damage)> Contributions { get; } = new();
     public int CurrentHp { get; private set; }
     public int MaxHp => Definition.MaxHp;
     public int AttackPower => Definition.Attack;
@@ -133,7 +135,7 @@ internal sealed class MonsterInstance : ICombatActor
         killedNow = false;
         if (IsDead || amount <= 0) return false;
 
-        appliedDamage = amount;
+        appliedDamage = Math.Min(CurrentHp, amount);
         CurrentHp = Math.Max(0, CurrentHp - amount);
         if (CurrentHp == 0)
         {

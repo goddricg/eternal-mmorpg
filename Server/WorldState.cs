@@ -7,7 +7,7 @@ using Eternal.Server.Persistence;
 using Eternal.Shared;
 
 // Server-authoritative world state owning all in-world entities, combat, monsters, map memberships, and tick updates.
-internal sealed class WorldState
+internal sealed partial class WorldState
 {
     private readonly object gate = new();
     private readonly Dictionary<Guid, Player> bySession = new();
@@ -29,9 +29,10 @@ internal sealed class WorldState
         Action<CharacterPersistenceSnapshot>? onImmediatePersist = null,
         MonsterManagerOptions? monsterOptions = null,
         CombatOptions? combatOptions = null,
-        ServerMetrics? metrics = null)
+        ServerMetrics? metrics = null, IPersistenceStore? rewardStore = null)
     {
         this.log = log;
+        this.rewardStore = rewardStore;
         this.onImmediatePersist = onImmediatePersist;
         this.metrics = metrics ?? new ServerMetrics();
         combat = new CombatEngine(combatOptions ?? new CombatOptions(), this.metrics, log);
@@ -123,7 +124,7 @@ internal sealed class WorldState
         string savedMapId,
         float savedX,
         float savedZ,
-        CharacterStatsSnapshot stats,
+        CharacterStatsSnapshot stats, long exp,
         Action disconnectSlowPeer,
         out Player? player,
         out int activeCount,
@@ -149,7 +150,9 @@ internal sealed class WorldState
             int entityId = AllocatePlayerEntityIdLocked();
             player = new Player(entityId, sessionId, disconnectSlowPeer, map, pos, characterName, accountId, characterId, stats, metrics)
             {
-                SyncEnabled = true
+                SyncEnabled = true,
+                PendingRewards = pendingByCharacter.GetValueOrDefault(characterId, Task.CompletedTask),
+                Exp = exp
             };
             if (!bySession.TryAdd(sessionId, player) || !byEntityId.TryAdd(entityId, player))
             {
@@ -217,7 +220,7 @@ internal sealed class WorldState
                         player.Position.X,
                         player.Position.Y,
                         player.CurrentHp,
-                        player.CurrentSp)
+                        player.CurrentSp, player.Stats?.Level ?? 1)
                     : null;
                 if (player.CharacterId.HasValue && !keepCharacterLocked)
                     lockedCharacters.Remove(player.CharacterId.Value);
@@ -261,7 +264,7 @@ internal sealed class WorldState
                     player.Position.X,
                     player.Position.Y,
                     player.CurrentHp,
-                    player.CurrentSp));
+                    player.CurrentSp, player.Stats?.Level ?? 1));
             }
             return result;
         }
@@ -601,7 +604,7 @@ internal sealed class WorldState
                     safeMap.Spawn.X,
                     safeMap.Spawn.Y,
                     player.MaxHp,
-                    player.MaxSp);
+                    player.MaxSp, player.Stats?.Level ?? 1);
             }
             validRequest = true;
         }
@@ -710,6 +713,8 @@ internal sealed class WorldState
         DispatchImmediatePersistence(persistAfterLock);
         double elapsedMs = (Stopwatch.GetTimestamp() - startTs) * 1000d / Stopwatch.Frequency;
         metrics.RecordTick(elapsedMs);
+        if (Interlocked.Exchange(ref rewardsSinceTick, 0) > 0 || Volatile.Read(ref rewardDepth) > 0)
+            log($"REWARD_TICK ms={elapsedMs:F4} depth={Volatile.Read(ref rewardDepth)}");
     }
 
     // Local-stdin admin/test harness lifecycle hooks (never exposed over TCP).
@@ -778,13 +783,19 @@ internal sealed class WorldState
         List<CombatBroadcast> combatBroadcasts,
         List<MonsterWorldEvent> monsterEvents)
     {
-        if (!combat.TryResolveMeleeHit(player, monster, currentTick, combatBroadcasts, out _, out bool killedNow, out _))
+        if (!combat.TryResolveMeleeHit(player, monster, currentTick, combatBroadcasts, out int damage, out bool killedNow, out var outcome))
             return;
 
+        if (damage > 0 && player.CharacterId is Guid id && player.AccountId is Guid account)
+        {
+            var hits = monster.Contributions;
+            hits[id] = (account, checked(hits.GetValueOrDefault(id).Damage + damage));
+        }
         player.AttackCooldownRemaining = combat.PlayerAttackIntervalSeconds;
 
         if (killedNow)
         {
+            QueueRewardLocked(player, monster, outcome);
             ClearPlayersTargetingMonsterLocked(monster.EntityId, currentTick, combatBroadcasts);
             if (monsters.TryDespawn(monster.EntityId, MonsterProtocol.ReasonDeath, currentTick, out var despawnEvt) && despawnEvt.HasValue)
                 monsterEvents.Add(despawnEvt.Value);
@@ -908,7 +919,7 @@ internal sealed class WorldState
                         player.Position.X,
                         player.Position.Y,
                         player.CurrentHp,
-                        player.CurrentSp));
+                        player.CurrentSp, player.Stats?.Level ?? 1));
                 }
             }
             else if (player.HasBroadcastDelta())
@@ -1039,7 +1050,7 @@ internal sealed class WorldState
                         targetPlayer.Position.X,
                         targetPlayer.Position.Y,
                         targetPlayer.CurrentHp,
-                        targetPlayer.CurrentSp));
+                        targetPlayer.CurrentSp, targetPlayer.Stats?.Level ?? 1));
                 }
                 log($"PLAYER_DEAD char={targetPlayer.CharacterId:N} entity={targetPlayer.EntityId} killer={attacker.EntityId} map={targetPlayer.Map.Id}");
             }

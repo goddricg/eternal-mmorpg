@@ -24,6 +24,7 @@ public enum NetworkEventKind
     WorldEntered,
     WorldLeft,
     CharacterStats,
+    Experience,
     Self,
     MapChange,
     SnapBegin,
@@ -56,6 +57,7 @@ public sealed class NetworkEvent
     public AuthIdentity Auth { get; }
     public CharacterSummary Character { get; }
     public WorldEntryNotice WorldEntry { get; }
+    public ProgressNotice Experience { get; }
     public CharacterStatsSnapshot Stats { get; }
     public MonsterSnapshot Monster { get; }
     public MonsterDespawnNotice MonsterDespawn { get; }
@@ -78,6 +80,7 @@ public sealed class NetworkEvent
         CharacterSummary character = null,
         WorldEntryNotice worldEntry = null,
         CharacterStatsSnapshot stats = null,
+        ProgressNotice experience = null,
         MonsterSnapshot monster = null,
         MonsterDespawnNotice monsterDespawn = null,
         CombatTargetNotice combatTarget = null,
@@ -98,6 +101,7 @@ public sealed class NetworkEvent
         Character = character;
         WorldEntry = worldEntry;
         Stats = stats;
+        Experience = experience;
         Monster = monster;
         MonsterDespawn = monsterDespawn;
         CombatTarget = combatTarget;
@@ -123,6 +127,7 @@ public sealed class NetworkEvent
     public static NetworkEvent CreateCharError(string code) => new NetworkEvent(NetworkEventKind.CharError, code: code);
     public static NetworkEvent CreateWorldEntered(WorldEntryNotice entry) => new NetworkEvent(NetworkEventKind.WorldEntered, worldEntry: entry);
     public static NetworkEvent CreateWorldLeft() => new NetworkEvent(NetworkEventKind.WorldLeft);
+    public static NetworkEvent CreateExperience(ProgressNotice notice) => new NetworkEvent(NetworkEventKind.Experience, experience: notice);
     public static NetworkEvent CreateCharacterStats(CharacterStatsSnapshot stats) => new NetworkEvent(NetworkEventKind.CharacterStats, stats: stats);
     public static NetworkEvent CreateSelf(EntitySnapshot entity) => new NetworkEvent(NetworkEventKind.Self, entity: entity);
     public static NetworkEvent CreateMap(MapChangeNotice notice) => new NetworkEvent(NetworkEventKind.MapChange, mapChange: notice);
@@ -187,6 +192,7 @@ public sealed class LocalConnection : MonoBehaviour
     public void Login(string username, string password) =>
         EnqueueCommand(AccountProtocol.FormatLogin(username, password));
 
+    public void SubscribeExperience() => EnqueueCommand("GET_EXP");
     public void Logout() => EnqueueCommand(AccountProtocol.LogoutVerb);
     public void RequestCharList() => EnqueueCommand(AccountProtocol.CharListVerb);
     public void CreateCharacter(string name) => EnqueueCommand($"{AccountProtocol.CharCreateVerb} {name}");
@@ -432,6 +438,11 @@ public sealed class LocalConnection : MonoBehaviour
                 if (AccountProtocol.TryParseWorldEntered(line, out var worldEntry))
                 {
                     inbox.Enqueue(NetworkEvent.CreateWorldEntered(worldEntry));
+                    continue;
+                }
+                if (ProgressNotice.TryParse(line, out var progress))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateExperience(progress));
                     continue;
                 }
                 if (StatsProtocol.TryParseStats(line, out var statsSnapshot))

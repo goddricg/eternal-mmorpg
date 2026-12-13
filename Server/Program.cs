@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -72,6 +73,7 @@ catch (Exception e)
 using var listener = new TcpListener(endpoint) { ExclusiveAddressUse = true };
 using var shutdown = new CancellationTokenSource();
 var rateLimiter = new LoginRateLimiter();
+var entering = new ConcurrentDictionary<Guid, byte>();
 var sessions = new ConcurrentDictionary<Guid, TcpClient>();
 var workers = new List<Task>();
 
@@ -90,7 +92,10 @@ var combatOptions = new CombatOptions
 var serverMetrics = new ServerMetrics();
 
 WorldState? worldRef = null;
-var world = new WorldState(Log, snap =>
+// Transfers and combat snapshots share SQLite with rewards. A busy writer
+// must not keep the tick from processing the next combat outcome.
+var immediate = Channel.CreateBounded<CharacterPersistenceSnapshot>(512);
+void PersistImmediate(CharacterPersistenceSnapshot snap)
 {
     try
     {
@@ -102,8 +107,17 @@ var world = new WorldState(Log, snap =>
     {
         Log($"PERSIST_ERROR immediate char={snap.CharacterId:N} {e.Message}");
     }
-}, monsterOptions, combatOptions, serverMetrics);
+}
+var world = new WorldState(Log, snap =>
+{
+    // Prefer backpressure over losing a snapshot if storage remains unavailable.
+    if (!immediate.Writer.TryWrite(snap)) PersistImmediate(snap);
+}, monsterOptions, combatOptions, serverMetrics, store);
 worldRef = world;
+var immediateLoop = Task.Run(async () =>
+{
+    await foreach (var snap in immediate.Reader.ReadAllAsync()) PersistImmediate(snap);
+});
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
 try { listener.Start(); }
@@ -239,6 +253,8 @@ finally
     await Task.WhenAll(workers);
     await tickLoop;
     await autosaveLoop;
+    immediate.Writer.TryComplete();
+    await immediateLoop;
 
     try { store.Checkpoint(); }
     catch (PersistenceException e) { Log($"PERSIST_ERROR checkpoint {e.Message}"); }
@@ -297,6 +313,7 @@ async Task Serve(TcpClient peer)
                 out var persistSnap,
                 out int worldActive);
 
+            await departingPlayer.PendingRewards;
             if (departingWriter != null)
             {
                 try { await departingWriter; }
@@ -512,7 +529,7 @@ async Task Serve(TcpClient peer)
                     if (message == State ||
                         message == Sync ||
                         message == Snapshot ||
-                        message == StatsProtocol.GetStatsVerb ||
+                        message == "GET_EXP" || message == StatsProtocol.GetStatsVerb ||
                         StatsProtocol.IsForbiddenClientStatMutation(message) ||
                         MonsterProtocol.IsForbiddenClientMonsterCommand(message) ||
                         CombatProtocol.IsForbiddenClientCombatMutation(message) ||
@@ -663,6 +680,13 @@ async Task Serve(TcpClient peer)
                             }
                         }
 
+                        // Serialize the read through admission so a competing login cannot
+                        // resume with a snapshot taken before another session earned EXP.
+                        if (!entering.TryAdd(targetCharId, 0))
+                        {
+                            Send(stream, AccountProtocol.FormatCharErr(AccountProtocol.ErrInUse));
+                            continue;
+                        }
                         try
                         {
                             var ch = store.FindCharacterById(targetCharId);
@@ -674,6 +698,14 @@ async Task Serve(TcpClient peer)
                             }
 
                             DateTime nowUtc = DateTime.UtcNow;
+                            if (world.IsCharacterLocked(ch.CharacterId))
+                            {
+                                Send(stream, AccountProtocol.FormatCharErr(AccountProtocol.ErrInUse));
+                                continue;
+                            }
+                            await world.BeginProgressLoad(targetCharId);
+                            // Re-read position after the previous character lock was released.
+                            ch = store.FindCharacterById(targetCharId) ?? throw new PersistenceException("Missing character");
                             var rawStats = store.FindCharacterStats(ch.CharacterId)
                                            ?? StatsValidator.CreateDefaultRecord(ch.CharacterId, nowUtc);
                             var statsSnapshot = StatsValidator.ValidateAndBuild(rawStats, nowUtc, out var cleanStats, out bool statsSanitized);
@@ -692,7 +724,7 @@ async Task Serve(TcpClient peer)
                                     ch.MapId,
                                     ch.PosX,
                                     ch.PosZ,
-                                    statsSnapshot,
+                                    statsSnapshot, cleanStats.Exp,
                                     () => sessionStop.Cancel(),
                                     out var entered,
                                     out int worldActive,
@@ -728,6 +760,11 @@ async Task Serve(TcpClient peer)
                             Log($"PERSIST_ERROR enter_world {id:N} {e.Message}");
                             Send(stream, AccountProtocol.FormatCharErr(AccountProtocol.ErrStorage));
                         }
+                        finally
+                        {
+                            world.EndProgressLoad(targetCharId);
+                            entering.TryRemove(targetCharId, out _);
+                        }
                         continue;
                     }
 
@@ -753,7 +790,7 @@ async Task Serve(TcpClient peer)
                     }
 
                     if (message == State || message == Snapshot || message == Sync ||
-                        message == StatsProtocol.GetStatsVerb ||
+                        message == "GET_EXP" || message == StatsProtocol.GetStatsVerb ||
                         message == CombatProtocol.CancelAttackVerb ||
                         message == CombatProtocol.RespawnVerb ||
                         message.StartsWith(CombatProtocol.AttackVerb + " ", StringComparison.Ordinal) ||
@@ -786,6 +823,11 @@ async Task Serve(TcpClient peer)
                     continue;
                 }
 
+                if (message == "GET_EXP")
+                {
+                    world.SubscribeProgress(id);
+                    continue;
+                }
                 if (message == StatsProtocol.GetStatsVerb)
                 {
                     if (inWorldPlayer.Stats != null)
@@ -828,6 +870,7 @@ async Task Serve(TcpClient peer)
 
                 if (message == CombatProtocol.RespawnVerb)
                 {
+                    await inWorldPlayer.PendingRewards;
                     world.TryRespawnPlayer(id, snap =>
                     {
                         try
@@ -897,6 +940,7 @@ async Task Serve(TcpClient peer)
                 out var persistSnap,
                 out int worldActive);
 
+            await inWorldPlayer.PendingRewards;
             if (writerTask != null)
             {
                 try { await writerTask; }
