@@ -70,6 +70,23 @@ public sealed class PrototypeWorld : MonoBehaviour
     private bool monsterTesting;
     private bool combatTesting;
     private bool lootTesting;
+    private bool invTesting;
+
+    // Phase 007-F inventory & pickup state
+    private readonly InventoryUI inventoryUi = new InventoryUI();
+    private readonly Dictionary<int, InventorySlotSnapshot> inventorySlots = new Dictionary<int, InventorySlotSnapshot>();
+    private readonly Dictionary<int, InventorySlotSnapshot> stagedInventorySlots = new Dictionary<int, InventorySlotSnapshot>();
+    private bool inInventorySnapshot;
+    private string inventorySnapshotCharId = string.Empty;
+    private int inventoryCapacity = InventoryConstants.DefaultCapacity;
+    private long inventoryRevision;
+    private string pendingPickupLootId = string.Empty;
+    private string pendingPickupReqId = string.Empty;
+    private int nextPickupReqSeq;
+    private string pickupFeedback = string.Empty;
+    private float pickupFeedbackUntil;
+    private int observedPickupOkCount;
+    private int observedPickupErrCount;
 
     // Phase 007-C combat visual & state tracking
     private bool localDead;
@@ -206,6 +223,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         expTesting = Array.IndexOf(args, "--exp-test") >= 0;
         combatTesting = expTesting || Array.IndexOf(args, "--combat-test") >= 0;
         lootTesting = Array.IndexOf(args, "--loot-test") >= 0;
+        invTesting = Array.IndexOf(args, "--inv-test") >= 0;
         authTestUser = ArgValue(args, "--auth-user");
         authTestPass = ArgValue(args, "--auth-pass");
         authTestChar = ArgValue(args, "--auth-char");
@@ -255,6 +273,8 @@ public sealed class PrototypeWorld : MonoBehaviour
             loot.Dispose();
         worldLoot.Clear();
         stagedLoot.Clear();
+        pendingPickupLootId = string.Empty;
+        pendingPickupReqId = string.Empty;
     }
 
     private void ExitWorldVisuals()
@@ -263,6 +283,13 @@ public sealed class PrototypeWorld : MonoBehaviour
         ClearMonsters();
         ClearLoot();
         dismissedLootSeq.Clear();
+        inventorySlots.Clear();
+        stagedInventorySlots.Clear();
+        inInventorySnapshot = false;
+        inventoryRevision = 0;
+        inventoryUi.IsOpen = false;
+        pickupFeedback = string.Empty;
+        pickupFeedbackUntil = 0f;
         floatingTexts.Clear();
         seenCombatEvents.Clear();
         map = null;
@@ -530,6 +557,31 @@ public sealed class PrototypeWorld : MonoBehaviour
 
                 case NetworkEventKind.LootDespawn:
                     HandleLootDespawn(evt.LootDespawn);
+                    break;
+
+                case NetworkEventKind.InventoryBegin:
+                    HandleInventoryBegin(evt.InventorySnapshot);
+                    break;
+
+                case NetworkEventKind.InventoryItem:
+                    if (inInventorySnapshot && evt.InventorySlot != null)
+                        stagedInventorySlots[evt.InventorySlot.SlotIndex] = evt.InventorySlot;
+                    break;
+
+                case NetworkEventKind.InventoryEnd:
+                    HandleInventoryEnd(evt.Code, evt.InventoryRevision);
+                    break;
+
+                case NetworkEventKind.InventoryDelta:
+                    HandleInventoryDelta(evt.InventoryDelta);
+                    break;
+
+                case NetworkEventKind.PickupOk:
+                    HandlePickupOk(evt.PickupOk);
+                    break;
+
+                case NetworkEventKind.PickupErr:
+                    HandlePickupErr(evt.PickupErr);
                     break;
 
                 case NetworkEventKind.LegacyPos:
@@ -854,6 +906,12 @@ public sealed class PrototypeWorld : MonoBehaviour
             return;
         dismissedLootSeq[notice.LootId] = notice.EventSeq;
 
+        if (pendingPickupLootId == notice.LootId)
+        {
+            pendingPickupLootId = string.Empty;
+            pendingPickupReqId = string.Empty;
+        }
+
         if (inSnapshot)
             stagedLoot.Remove(notice.LootId);
 
@@ -866,9 +924,87 @@ public sealed class PrototypeWorld : MonoBehaviour
             viewItem.Dispose();
             worldLoot.Remove(notice.LootId);
             observedLootDespawns++;
-            SpawnFloatingText(pos, $"Expired: {name}", new Color(0.75f, 0.78f, 0.84f));
+            bool claimed = string.Equals(notice.Reason, LootProtocol.ReasonClaimed, StringComparison.Ordinal);
+            if (!claimed)
+                SpawnFloatingText(pos, $"Expired: {name}", new Color(0.75f, 0.78f, 0.84f));
             Debug.Log($"LOOT_DESPAWN id={notice.LootId} map={notice.MapId} reason={notice.Reason} loot={worldLoot.Count}");
         }
+    }
+
+    private void HandleInventoryBegin(InventorySnapshotNotice notice)
+    {
+        if (notice == null || (!string.IsNullOrEmpty(localCharacterId) && notice.CharacterId != localCharacterId))
+            return;
+        inInventorySnapshot = true;
+        inventorySnapshotCharId = notice.CharacterId;
+        inventoryCapacity = notice.Capacity;
+        inventoryRevision = notice.Revision;
+        stagedInventorySlots.Clear();
+    }
+
+    private void HandleInventoryEnd(string charId, long revision)
+    {
+        if (!inInventorySnapshot || charId != inventorySnapshotCharId) return;
+        inInventorySnapshot = false;
+        if (!string.IsNullOrEmpty(localCharacterId) && charId != localCharacterId)
+        {
+            stagedInventorySlots.Clear();
+            return;
+        }
+        inventoryRevision = revision;
+        inventorySlots.Clear();
+        foreach (var kv in stagedInventorySlots)
+            inventorySlots[kv.Key] = kv.Value;
+        stagedInventorySlots.Clear();
+        Debug.Log($"INV_SYNC char={charId} cap={inventoryCapacity} rev={inventoryRevision} slots={inventorySlots.Count}");
+    }
+
+    private void HandleInventoryDelta(InventoryDeltaNotice delta)
+    {
+        if (delta == null || (!string.IsNullOrEmpty(localCharacterId) && delta.CharacterId != localCharacterId))
+            return;
+        if (delta.Revision <= inventoryRevision)
+            return;
+        if (delta.Revision > inventoryRevision + 1)
+        {
+            link.RequestInventory();
+            return;
+        }
+        inventoryRevision = delta.Revision;
+        if (delta.Quantity <= 0)
+            inventorySlots.Remove(delta.SlotIndex);
+        else
+            inventorySlots[delta.SlotIndex] = new InventorySlotSnapshot(delta.SlotIndex, delta.ItemDefinitionId, delta.Quantity, delta.ItemInstanceId);
+    }
+
+    private void HandlePickupOk(PickupOkNotice ok)
+    {
+        if (ok == null) return;
+        observedPickupOkCount++;
+        if (ok.Revision > inventoryRevision)
+            link.RequestInventory();
+        pickupFeedback = $"+{ok.Quantity} {ok.ItemDefinitionId}";
+        pickupFeedbackUntil = Time.unscaledTime + 3.0f;
+        SpawnFloatingText(player.transform.position, $"+{ok.Quantity} {ok.ItemDefinitionId}", new Color(0.45f, 1f, 0.72f));
+        Debug.Log($"PICKUP_OK_CLIENT loot={ok.LootId} req={ok.RequestId} item={ok.ItemDefinitionId} qty={ok.Quantity} rev={ok.Revision}");
+    }
+
+    private void HandlePickupErr(PickupErrNotice err)
+    {
+        if (err == null) return;
+        observedPickupErrCount++;
+        pickupFeedback = err.Code switch
+        {
+            InventoryProtocol.ErrInvFull => "Inventory full! (Need enough space for full stack)",
+            InventoryProtocol.ErrOwnerProtected => "Loot is currently owner-protected.",
+            InventoryProtocol.ErrOutOfRange => "Too far away to pick up.",
+            InventoryProtocol.ErrExpired => "Loot already expired.",
+            InventoryProtocol.ErrAlreadyClaimed => "Loot already claimed.",
+            InventoryProtocol.ErrDead => "Cannot pick up while dead.",
+            _ => $"Pickup failed: {err.Code}"
+        };
+        pickupFeedbackUntil = Time.unscaledTime + 3.0f;
+        Debug.Log($"PICKUP_ERR_CLIENT code={err.Code} loot={err.LootId} req={err.RequestId}");
     }
 
     private void SpawnFloatingText(Vector3 worldPos, string text, Color color)
@@ -959,6 +1095,8 @@ public sealed class PrototypeWorld : MonoBehaviour
             localDead = true;
             localTargetMonsterId = 0;
             localTargetMonsterGen = 0;
+            pendingPickupLootId = string.Empty;
+            pendingPickupReqId = string.Empty;
             targetRing.gameObject.SetActive(false);
             marker.gameObject.SetActive(false);
             SpawnFloatingText(player.transform.position, "DEAD", new Color(1f, 0.2f, 0.2f));
@@ -1016,10 +1154,10 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 
-    private bool TryPickMonster(Vector2 screenPos, out MonsterView picked)
+    private bool TryPickMonster(Vector2 screenPos, out MonsterView picked, out float bestDist)
     {
         picked = null;
-        float bestDist = float.MaxValue;
+        bestDist = float.MaxValue;
         foreach (var m in monsters.Values)
         {
             if (m.TryGetClickDistance(view, screenPos, out float d) && d < bestDist)
@@ -1029,6 +1167,50 @@ public sealed class PrototypeWorld : MonoBehaviour
             }
         }
         return picked != null;
+    }
+
+    private bool TryPickLoot(Vector2 screenPos, out LootView picked, out float bestDist)
+    {
+        picked = null;
+        bestDist = float.MaxValue;
+        foreach (var l in worldLoot.Values)
+        {
+            if (l.TryGetClickDistance(view, screenPos, out float d) && d < bestDist)
+            {
+                bestDist = d;
+                picked = l;
+            }
+        }
+        return picked != null;
+    }
+
+    private void BeginClickPickupLoot(LootView clickedLoot)
+    {
+        if (clickedLoot == null || map == null || localDead) return;
+        if (localTargetMonsterId > 0)
+        {
+            localTargetMonsterId = 0;
+            localTargetMonsterGen = 0;
+            targetRing.gameObject.SetActive(false);
+            link.CancelAttack();
+        }
+        string reqId = $"u_{localEntityId}_{++nextPickupReqSeq}";
+        float dist = Vector3.Distance(localServerPos, clickedLoot.GroundPosition);
+        if (dist <= InventoryConstants.PickupRange - 0.1f)
+        {
+            pendingPickupLootId = string.Empty;
+            pendingPickupReqId = string.Empty;
+            marker.gameObject.SetActive(false);
+            link.PickupLoot(clickedLoot.LootId, reqId);
+        }
+        else
+        {
+            pendingPickupLootId = clickedLoot.LootId;
+            pendingPickupReqId = reqId;
+            marker.position = clickedLoot.GroundPosition;
+            marker.gameObject.SetActive(true);
+            link.Walk(map.Id, generation, clickedLoot.GroundPosition);
+        }
     }
 
     private void StepLocalVisual(float dt)
@@ -1148,14 +1330,36 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (monsterTesting) ExerciseMonsterTest();
             if (combatTesting) ExerciseCombatTest();
             if (lootTesting) ExerciseLootTest();
+            if (invTesting) ExerciseInventoryTest();
             return;
         }
 
         StepLocalVisual(Time.deltaTime);
 
         var keyboard = Keyboard.current;
+        if (keyboard != null && !link.LegacyAutoSync && keyboard.iKey.wasPressedThisFrame)
+            inventoryUi.IsOpen = !inventoryUi.IsOpen;
         float turn = keyboard == null ? 0 : (keyboard.eKey.isPressed ? 1 : 0) - (keyboard.qKey.isPressed ? 1 : 0);
         Orbit(yaw + turn * 100 * Time.deltaTime);
+
+        if (!string.IsNullOrEmpty(pendingPickupLootId))
+        {
+            if (localDead || !worldLoot.TryGetValue(pendingPickupLootId, out var targetLoot))
+            {
+                pendingPickupLootId = string.Empty;
+                pendingPickupReqId = string.Empty;
+            }
+            else if (Vector3.Distance(localServerPos, targetLoot.GroundPosition) <= InventoryConstants.PickupRange - 0.12f)
+            {
+                string lootId = targetLoot.LootId;
+                string reqId = pendingPickupReqId;
+                pendingPickupLootId = string.Empty;
+                pendingPickupReqId = string.Empty;
+                marker.gameObject.SetActive(false);
+                link.Walk(map.Id, generation, localServerPos);
+                link.PickupLoot(lootId, reqId);
+            }
+        }
 
         foreach (var remote in remotes.Values)
             remote.TickVisual(Time.deltaTime, view, frontPalettes[remote.PaletteIndex], backPalettes[remote.PaletteIndex]);
@@ -1194,11 +1398,20 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             Vector2 screen = mouse.position.ReadValue();
             bool inHud = screen.x <= 360 && screen.y >= Screen.height - 114;
-            bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 292;
-            if (!inHud && !inStats)
+            bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 324;
+            bool inInv = inventoryUi.IsPointerOver(screen);
+            if (!inHud && !inStats && !inInv)
             {
-                if (TryPickMonster(screen, out var clickedMonster))
+                bool hitMon = TryPickMonster(screen, out var clickedMonster, out float monDist);
+                bool hitLoot = TryPickLoot(screen, out var clickedLoot, out float lootDist);
+                if (hitLoot && (!hitMon || lootDist <= monDist))
                 {
+                    BeginClickPickupLoot(clickedLoot);
+                }
+                else if (hitMon)
+                {
+                    pendingPickupLootId = string.Empty;
+                    pendingPickupReqId = string.Empty;
                     localTargetMonsterId = clickedMonster.EntityId;
                     localTargetMonsterGen = clickedMonster.SpawnGeneration;
                     marker.gameObject.SetActive(false);
@@ -1206,6 +1419,8 @@ public sealed class PrototypeWorld : MonoBehaviour
                 }
                 else
                 {
+                    pendingPickupLootId = string.Empty;
+                    pendingPickupReqId = string.Empty;
                     if (localTargetMonsterId > 0)
                     {
                         localTargetMonsterId = 0;
@@ -1223,6 +1438,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (monsterTesting) ExerciseMonsterTest();
         if (combatTesting) ExerciseCombatTest();
         if (lootTesting) ExerciseLootTest();
+        if (invTesting) ExerciseInventoryTest();
     }
 
     // Phase 004 regression runner (--world-test).
@@ -1803,6 +2019,148 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 
+    // Phase 007-F live 2-client Unity inventory & pickup verification (--inv-test --auth-mode owner|observer).
+    private int invStage;
+    private int invTargetId;
+    private float invStageTime;
+    private bool invObserverTestedProtect;
+    private void ExerciseInventoryTest()
+    {
+        switch (invStage)
+        {
+            case 0:
+                if (screenState != ClientScreenState.Login) return;
+                link.Register(authTestUser, authTestPass);
+                invStage = 1;
+                break;
+
+            case 1:
+                if (screenState != ClientScreenState.CharacterSelect) return;
+                link.CreateCharacter(authTestChar);
+                invStage = 2;
+                break;
+
+            case 2:
+                if (screenState != ClientScreenState.CharacterSelect || string.IsNullOrEmpty(selectedCharacterId)) return;
+                link.EnterWorld(selectedCharacterId);
+                invStage = 3;
+                break;
+
+            case 3:
+                if (screenState != ClientScreenState.InWorld || map == null || map.Id != "Map_A") return;
+                inventoryUi.IsOpen = true;
+                link.Walk("Map_A", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
+                invStage = 4;
+                break;
+
+            case 4:
+                if (map == null || map.Id != "Map_B") return;
+                if (authTestMode == "observer")
+                {
+                    if (!invObserverTestedProtect && worldLoot.Count > 0)
+                    {
+                        foreach (var l in worldLoot.Values)
+                        {
+                            invObserverTestedProtect = true;
+                            link.Walk(map.Id, generation, l.GroundPosition);
+                            invStageTime = Time.time;
+                            invStage = 5;
+                            break;
+                        }
+                    }
+                    return;
+                }
+                if (monsters.Count < 1) return;
+                if (remotes.Count < 1 && invStageTime == 0f)
+                {
+                    invStageTime = Time.time;
+                    return;
+                }
+                if (remotes.Count < 1 && Time.time - invStageTime < 8.0f) return;
+                var mids = new List<int>(monsters.Keys);
+                mids.Sort();
+                var target = monsters[mids[0]];
+                invTargetId = target.EntityId;
+                link.Attack(target.EntityId, target.SpawnGeneration);
+                invStage = 5;
+                break;
+
+            case 5:
+                if (authTestMode == "observer")
+                {
+                    foreach (var l in worldLoot.Values)
+                    {
+                        if (Vector3.Distance(localServerPos, l.GroundPosition) <= InventoryConstants.PickupRange - 0.1f)
+                        {
+                            link.PickupLoot(l.LootId, "obs_prot_req");
+                            invStage = 6;
+                            return;
+                        }
+                    }
+                    if (worldLoot.Count == 0 && observedPickupErrCount == 0 && Time.time - invStageTime > 3.0f)
+                    {
+                        invStage = 7;
+                    }
+                    return;
+                }
+                if (worldLoot.Count > 0)
+                {
+                    foreach (var l in worldLoot.Values)
+                    {
+                        BeginClickPickupLoot(l);
+                        invStage = 6;
+                        return;
+                    }
+                }
+                if (observedDeathEvents >= 1 && !monsters.ContainsKey(invTargetId) && monsters.Count > 0)
+                {
+                    var nextIds = new List<int>(monsters.Keys);
+                    nextIds.Sort();
+                    var nextTarget = monsters[nextIds[0]];
+                    invTargetId = nextTarget.EntityId;
+                    link.Attack(nextTarget.EntityId, nextTarget.SpawnGeneration);
+                }
+                break;
+
+            case 6:
+                if (authTestMode == "observer")
+                {
+                    if (observedPickupErrCount >= 1 && worldLoot.Count == 0 && CountLootSprites() == 0)
+                    {
+                        Debug.Log($"INV_TEST PASS role=observer errCount={observedPickupErrCount} loot={worldLoot.Count} sprites={CountLootSprites()} invSlots={inventorySlots.Count}");
+                        invStage = 8;
+                        Application.Quit();
+                    }
+                    return;
+                }
+                if (observedPickupOkCount >= 1 && inventorySlots.Count >= 1 && inventoryRevision >= 1)
+                {
+                    Vector3 before = player.transform.position;
+                    Orbit(-90);
+                    Vector3 vStart = view.transform.position - before;
+                    Orbit(90);
+                    Vector3 vEnd = view.transform.position - before;
+                    vStart.y = vEnd.y = 0;
+                    if (Vector3.Angle(vStart, vEnd) < 179.9f)
+                        throw new InvalidOperationException("Camera orbit failed with Inventory UI open.");
+                    Orbit(0);
+                    Debug.Log($"INV_TEST PASS role=owner pickOk={observedPickupOkCount} rev={inventoryRevision} slots={inventorySlots.Count} cap={inventoryCapacity} remLoot={worldLoot.Count} lootSprites={CountLootSprites()}");
+                    invStage = 8;
+                    Application.Quit();
+                }
+                break;
+
+            case 7:
+                if (worldLoot.Count == 0 && CountLootSprites() == 0)
+                {
+                    Debug.Log($"INV_TEST PASS role=observer observedDespawn=1 loot={worldLoot.Count} sprites={CountLootSprites()}");
+                    invStage = 8;
+                    Application.Quit();
+                }
+                break;
+        }
+    }
+
     private System.Collections.IEnumerator Capture(int step)
     {
         var target = RenderTexture.GetTemporary(Screen.width, Screen.height, 24);
@@ -2025,10 +2383,12 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (GUI.Button(new Rect(248, 37, 98, 24), link.Online ? "Disconnect" : "Reconnect"))
                 link.Toggle();
         }
-        GUI.Label(new Rect(22, 84, 326, 20), "Click ground / monster     Q / E  Orbit");
+        GUI.Label(new Rect(22, 84, 326, 20), "Click ground/loot/monster   I Inv   Q/E Orbit");
 
         if (localStats != null && screenState == ClientScreenState.InWorld)
         {
+            if (!link.LegacyAutoSync && GUI.Button(new Rect(12, 292, 134, 26), inventoryUi.IsOpen ? $"Close Inv ({inventorySlots.Count}/{inventoryCapacity})" : $"Inventory ({inventorySlots.Count}/{inventoryCapacity})"))
+                inventoryUi.IsOpen = !inventoryUi.IsOpen;
             string cls = CharacterClassCatalog.DisplayNameOf(localStats.ClassId);
             string deadTag = localDead ? " [DEAD]" : string.Empty;
             GUI.Box(new Rect(12, 118, 256, 168), "");
@@ -2066,6 +2426,17 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
 
         DrawLevelUp();
+        if (screenState == ClientScreenState.InWorld && !link.LegacyAutoSync)
+        {
+            inventoryUi.Draw(
+                inventoryCapacity,
+                inventoryRevision,
+                inventorySlots,
+                lootSprites,
+                pickupFeedback,
+                Time.unscaledTime < pickupFeedbackUntil,
+                () => link.RequestInventory());
+        }
         if (!string.IsNullOrEmpty(combatStatusBanner) && screenState == ClientScreenState.InWorld)
         {
             GUI.Box(new Rect(Screen.width * 0.5f - 140f, 14f, 280f, 28f), combatStatusBanner);

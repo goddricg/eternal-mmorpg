@@ -7,22 +7,26 @@ namespace Eternal.Server.Persistence;
 // SQLite (WAL mode) implementation of IPersistenceStore per ADR-002 and ADR-003.
 internal sealed partial class SqlitePersistenceStore : IPersistenceStore
 {
-    public const int LatestSchemaVersion = 6;
+    public const int LatestSchemaVersion = 7;
 
     private readonly object dbLock = new();
     private readonly Dictionary<Guid, long> committedVitals = new();
     private readonly string dbPath;
     private readonly string connectionString;
+    private readonly int defaultInventoryCapacity;
 
     public string ProviderName => "SQLite";
     public int SchemaVersion { get; private set; }
     public string DatabasePath => dbPath;
 
-    public SqlitePersistenceStore(string databasePath)
+    public SqlitePersistenceStore(string databasePath, int defaultInventoryCapacity = InventoryConstants.DefaultCapacity)
     {
         if (string.IsNullOrWhiteSpace(databasePath))
             throw new ArgumentException("Database path cannot be empty.", nameof(databasePath));
+        if (defaultInventoryCapacity < InventoryConstants.MinCapacity || defaultInventoryCapacity > InventoryConstants.MaxCapacity)
+            throw new ArgumentOutOfRangeException(nameof(defaultInventoryCapacity));
         dbPath = Path.GetFullPath(databasePath);
+        this.defaultInventoryCapacity = defaultInventoryCapacity;
         connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
@@ -245,6 +249,93 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                         INSERT INTO schema_migrations VALUES(6,'Ground loot map-wide visibility, 30s owner protection, and 45s expiration',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
                         """);
                     current = 6;
+                }
+
+                if (current < 7)
+                {
+                    ExecuteNonQuery(conn, tx, """
+                        CREATE TABLE world_loot_v7 (
+                            loot_id TEXT PRIMARY KEY,
+                            run_id TEXT NOT NULL,
+                            outcome_id INTEGER NOT NULL,
+                            entry_index INTEGER NOT NULL,
+                            owner_character_id TEXT NOT NULL REFERENCES characters(character_id),
+                            owner_name TEXT NOT NULL DEFAULT '',
+                            item_definition_id TEXT NOT NULL,
+                            quantity INTEGER NOT NULL CHECK(quantity > 0),
+                            map_id TEXT NOT NULL,
+                            pos_x REAL NOT NULL,
+                            pos_z REAL NOT NULL,
+                            state TEXT NOT NULL CHECK(state IN ('ACTIVE', 'EXPIRED', 'CLAIMED')),
+                            created_utc TEXT NOT NULL,
+                            protected_until_utc TEXT NULL,
+                            expires_utc TEXT NOT NULL,
+                            access_state TEXT NOT NULL DEFAULT 'PROTECTED',
+                            UNIQUE(run_id, outcome_id, entry_index),
+                            FOREIGN KEY(run_id, outcome_id) REFERENCES loot_outcomes(run_id, outcome_id)
+                        );
+                        INSERT INTO world_loot_v7(
+                            loot_id, run_id, outcome_id, entry_index, owner_character_id, owner_name,
+                            item_definition_id, quantity, map_id, pos_x, pos_z, state,
+                            created_utc, protected_until_utc, expires_utc, access_state
+                        )
+                        SELECT loot_id, run_id, outcome_id, entry_index, owner_character_id, owner_name,
+                               item_definition_id, quantity, map_id, pos_x, pos_z, state,
+                               created_utc, protected_until_utc, expires_utc, access_state
+                        FROM world_loot;
+                        DROP TABLE world_loot;
+                        ALTER TABLE world_loot_v7 RENAME TO world_loot;
+                        CREATE INDEX IF NOT EXISTS idx_world_loot_active_owner_map ON world_loot(state, owner_character_id, map_id);
+                        CREATE INDEX IF NOT EXISTS idx_world_loot_active_map ON world_loot(state, map_id);
+
+                        CREATE TABLE IF NOT EXISTS character_inventory_meta (
+                            character_id TEXT PRIMARY KEY REFERENCES characters(character_id) ON DELETE CASCADE,
+                            capacity INTEGER NOT NULL CHECK(capacity >= 1 AND capacity <= 200),
+                            revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+                            updated_utc TEXT NOT NULL
+                        );
+                        CREATE TABLE IF NOT EXISTS character_inventory (
+                            character_id TEXT NOT NULL REFERENCES characters(character_id) ON DELETE CASCADE,
+                            slot_index INTEGER NOT NULL CHECK(slot_index >= 0 AND slot_index < 200),
+                            item_definition_id TEXT NOT NULL,
+                            quantity INTEGER NOT NULL CHECK(quantity > 0),
+                            item_instance_id TEXT NOT NULL,
+                            updated_utc TEXT NOT NULL,
+                            PRIMARY KEY(character_id, slot_index)
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_character_inventory_char ON character_inventory(character_id, slot_index);
+
+                        CREATE TABLE IF NOT EXISTS loot_claims (
+                            loot_id TEXT PRIMARY KEY REFERENCES world_loot(loot_id) ON DELETE CASCADE,
+                            request_id TEXT NOT NULL,
+                            claimer_character_id TEXT NOT NULL REFERENCES characters(character_id) ON DELETE CASCADE,
+                            item_definition_id TEXT NOT NULL,
+                            granted_quantity INTEGER NOT NULL CHECK(granted_quantity > 0),
+                            resulting_revision INTEGER NOT NULL CHECK(resulting_revision >= 0),
+                            claimed_utc TEXT NOT NULL
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_loot_claims_char ON loot_claims(claimer_character_id, claimed_utc);
+                        """);
+
+                    using (var backfillInv = conn.CreateCommand())
+                    {
+                        backfillInv.Transaction = tx;
+                        backfillInv.CommandText = """
+                            INSERT OR IGNORE INTO character_inventory_meta (character_id, capacity, revision, updated_utc)
+                            SELECT character_id, $cap, 0, created_utc FROM characters;
+                            """;
+                        backfillInv.Parameters.AddWithValue("$cap", defaultInventoryCapacity);
+                        backfillInv.ExecuteNonQuery();
+                    }
+
+                    using (var insV7 = conn.CreateCommand())
+                    {
+                        insV7.Transaction = tx;
+                        insV7.CommandText = "INSERT INTO schema_migrations (version, description, applied_utc) VALUES (7, 'Character inventory, claimed world loot lifecycle, and atomic loot claims', $t);";
+                        insV7.Parameters.AddWithValue("$t", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                        insV7.ExecuteNonQuery();
+                    }
+                    current = 7;
                 }
 
                 tx.Commit();
@@ -470,6 +561,19 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                     insertStats.Parameters.AddWithValue("$sp", derived.MaxSp);
                     insertStats.Parameters.AddWithValue("$u", created);
                     insertStats.ExecuteNonQuery();
+                }
+
+                using (var insertInvMeta = conn.CreateCommand())
+                {
+                    insertInvMeta.Transaction = tx;
+                    insertInvMeta.CommandText = """
+                        INSERT INTO character_inventory_meta (character_id, capacity, revision, updated_utc)
+                        VALUES ($cid, $cap, 0, $u);
+                        """;
+                    insertInvMeta.Parameters.AddWithValue("$cid", characterId.ToString("N"));
+                    insertInvMeta.Parameters.AddWithValue("$cap", defaultInventoryCapacity);
+                    insertInvMeta.Parameters.AddWithValue("$u", created);
+                    insertInvMeta.ExecuteNonQuery();
                 }
 
                 tx.Commit();

@@ -30,6 +30,13 @@ internal sealed class ServerMetrics
     private double totalRewardTxMs;
     private double maxRewardTxMs;
     private int maxRewardQueueDepth;
+    private long pickupCount;
+    private double totalPickupProcMs;
+    private double maxPickupProcMs;
+    private long invTxCount;
+    private double totalInvTxMs;
+    private double maxInvTxMs;
+    private int maxInvQueueDepth;
 
     public ServerMetrics()
     {
@@ -104,6 +111,27 @@ internal sealed class ServerMetrics
         }
     }
 
+    public void RecordPickupProcessing(double procMs)
+    {
+        lock (gate)
+        {
+            pickupCount++;
+            totalPickupProcMs += procMs;
+            if (procMs > maxPickupProcMs) maxPickupProcMs = procMs;
+        }
+    }
+
+    public void RecordInventoryTransaction(double txMs, int queueDepth)
+    {
+        lock (gate)
+        {
+            invTxCount++;
+            totalInvTxMs += txMs;
+            if (txMs > maxInvTxMs) maxInvTxMs = txMs;
+            if (queueDepth > maxInvQueueDepth) maxInvQueueDepth = queueDepth;
+        }
+    }
+
     public string FormatSummary(int activePlayers, int activeMonsters, int activeLoot = 0)
     {
         long ticks;
@@ -121,6 +149,12 @@ internal sealed class ServerMetrics
         double rewardTxAvgMs;
         double rewardTxMaxMs;
         int rewardQMax;
+        long pickups;
+        double pickupAvgMs;
+        double pickupMaxMs;
+        double invTxAvgMs;
+        double invTxMaxMs;
+        int invQMax;
 
         lock (gate)
         {
@@ -139,6 +173,12 @@ internal sealed class ServerMetrics
             rewardTxAvgMs = rewardTxCount > 0 ? totalRewardTxMs / rewardTxCount : 0d;
             rewardTxMaxMs = maxRewardTxMs;
             rewardQMax = maxRewardQueueDepth;
+            pickups = pickupCount;
+            pickupAvgMs = pickupCount > 0 ? totalPickupProcMs / pickupCount : 0d;
+            pickupMaxMs = maxPickupProcMs;
+            invTxAvgMs = invTxCount > 0 ? totalInvTxMs / invTxCount : 0d;
+            invTxMaxMs = maxInvTxMs;
+            invQMax = maxInvQueueDepth;
         }
 
         double elapsedMs = Math.Max(1d, uptime.Elapsed.TotalMilliseconds);
@@ -152,8 +192,9 @@ internal sealed class ServerMetrics
 
         return string.Format(
             CultureInfo.InvariantCulture,
-            "METRICS ticks={0} tick_avg_ms={1:F4} tick_max_ms={2:F4} monsters={3} players={4} entities={5} cpu_ms={6:F2} cpu_pct={7:F2} net_msgs={8} monster_msgs={9} max_queue_depth={10} slow_drops={11} combat_events={12} combat_eps={13:F2} attack_avg_ms={14:F4} attack_max_ms={15:F4} gc_alloc_kb={16:F1} loot={17} loot_res_avg_ms={18:F4} loot_res_max_ms={19:F4} reward_tx_avg_ms={20:F4} reward_tx_max_ms={21:F4} reward_queue_max={22}",
+            "METRICS ticks={0} tick_avg_ms={1:F4} tick_max_ms={2:F4} monsters={3} players={4} entities={5} cpu_ms={6:F2} cpu_pct={7:F2} net_msgs={8} monster_msgs={9} max_queue_depth={10} slow_drops={11} combat_events={12} combat_eps={13:F2} attack_avg_ms={14:F4} attack_max_ms={15:F4} gc_alloc_kb={16:F1} loot={17} loot_res_avg_ms={18:F4} loot_res_max_ms={19:F4} reward_tx_avg_ms={20:F4} reward_tx_max_ms={21:F4} reward_queue_max={22} pickups={23} pickup_avg_ms={24:F4} pickup_max_ms={25:F4} inv_tx_avg_ms={26:F4} inv_tx_max_ms={27:F4} inv_queue_max={28}",
             ticks, avgMs, maxMs, activeMonsters, activePlayers, entities, cpuMs, cpuPct, netMsgs, monMsgs, maxQ, drops,
-            combatEvts, combatEps, atkAvgMs, atkMaxMs, allocKb, activeLoot, lootAvgMs, lootMaxMs, rewardTxAvgMs, rewardTxMaxMs, rewardQMax);
+            combatEvts, combatEps, atkAvgMs, atkMaxMs, allocKb, activeLoot, lootAvgMs, lootMaxMs, rewardTxAvgMs, rewardTxMaxMs, rewardQMax,
+            pickups, pickupAvgMs, pickupMaxMs, invTxAvgMs, invTxMaxMs, invQMax);
     }
 }

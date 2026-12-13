@@ -158,7 +158,8 @@ internal sealed partial class WorldState
         Action disconnectSlowPeer,
         out Player? player,
         out int activeCount,
-        out bool sanitized)
+        out bool sanitized,
+        CharacterInventorySnapshot? initialInventory = null)
     {
         List<CharacterPersistenceSnapshot>? persistAfterLock;
         lock (gate)
@@ -206,6 +207,8 @@ internal sealed partial class WorldState
 
             player.Enqueue(AccountProtocol.FormatWorldEntered(entityId, characterId, characterName, map.Id, pos.X, pos.Y));
             player.Enqueue(StatsProtocol.FormatStats(stats));
+            if (initialInventory != null)
+                SendInventorySnapshotToPlayerLocked(player, initialInventory);
             EnqueueFullSnapshotLocked(player, tick);
             player.MarkBroadcasted();
             activeCount = bySession.Count;

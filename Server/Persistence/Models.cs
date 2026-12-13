@@ -75,6 +75,44 @@ internal sealed record KillSettlementResult(
     bool LootDuplicate,
     IReadOnlyList<WorldLootRecord> SpawnedLoot);
 
+internal sealed record InventorySlotRecord(
+    Guid CharacterId,
+    int SlotIndex,
+    string ItemDefinitionId,
+    int Quantity,
+    Guid ItemInstanceId,
+    DateTime UpdatedUtc);
+
+internal sealed record CharacterInventorySnapshot(
+    Guid CharacterId,
+    int Capacity,
+    long Revision,
+    IReadOnlyList<InventorySlotRecord> Slots);
+
+internal enum LootClaimStatus
+{
+    Ok = 0,
+    NotFound = 1,
+    Expired = 2,
+    OwnerProtected = 3,
+    WrongMap = 4,
+    InventoryFull = 5,
+    AlreadyClaimed = 6,
+    Unauthorized = 7
+}
+
+internal sealed record LootClaimResult(
+    LootClaimStatus Status,
+    Guid LootId,
+    string RequestId,
+    string MapId,
+    string ItemDefinitionId,
+    int GrantedQuantity,
+    long ResultingRevision,
+    IReadOnlyList<Eternal.Server.Inventory.InventorySlotMutation> Mutations,
+    bool IsDuplicateReplay,
+    DateTime ClaimedUtc);
+
 internal readonly record struct CharacterPersistenceSnapshot(
     Guid CharacterId,
     string MapId,

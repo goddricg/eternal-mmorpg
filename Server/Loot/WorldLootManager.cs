@@ -17,6 +17,7 @@ internal sealed class WorldLootInstance
     public WorldLootRecord Record { get; }
     public string DisplayName { get; }
     public bool IsPublicUnlocked { get; set; }
+    public int PendingClaims { get; set; }
     public long LastEventSeq { get; set; }
 
     public WorldLootInstance(WorldLootRecord record, string displayName, long initialEventSeq)
@@ -44,14 +45,17 @@ internal sealed class WorldLootInstance
 }
 
 // Runtime ground-loot lifecycle manager owned strictly under WorldState lock.
-// Enforces SAN-approved 2026-12-14 rules:
-// - Map-scoped public visibility (everyone on same map sees all active ground loot)
-// - First 30s owner-only pickup eligibility (highest effective damage; tie-break first hit)
-// - Remaining 31-45s public pickup eligibility for all players on the map
-// - 45s total ground lifetime before EXPIRED despawn
+// Coordinates live map visibility, 30s/45s transitions, in-flight claim locks, and claimed/expired history.
 internal sealed class WorldLootManager
 {
+    private const int RecentHistoryCap = 1024;
+
     private readonly Dictionary<Guid, WorldLootInstance> activeById = new();
+    private readonly Dictionary<(Guid LootId, Guid CharId, string RequestId), (string ItemId, int Qty, long Revision)> recentClaims = new();
+    private readonly Queue<(Guid LootId, Guid CharId, string RequestId)> recentClaimOrder = new();
+    private readonly HashSet<Guid> recentlyClaimedIds = new();
+    private readonly HashSet<Guid> recentlyExpiredIds = new();
+    private readonly Queue<Guid> recentIdOrder = new();
     private long eventSequence;
 
     public int ActiveCount => activeById.Count;
@@ -74,7 +78,15 @@ internal sealed class WorldLootManager
         return added;
     }
 
-    // Returns ALL unexpired ground loot on mapId (visible to every player in that map).
+    public bool TryGetActive(Guid lootId, out WorldLootInstance? instance) =>
+        activeById.TryGetValue(lootId, out instance);
+
+    public bool TryGetRecentClaim(Guid lootId, Guid charId, string requestId, out (string ItemId, int Qty, long Revision) receipt) =>
+        recentClaims.TryGetValue((lootId, charId, requestId), out receipt);
+
+    public bool WasRecentlyClaimed(Guid lootId) => recentlyClaimedIds.Contains(lootId);
+    public bool WasRecentlyExpired(Guid lootId) => recentlyExpiredIds.Contains(lootId);
+
     public List<WorldLootInstance> GetVisibleOnMap(string mapId, DateTime utcNow)
     {
         DateTime now = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
@@ -92,7 +104,6 @@ internal sealed class WorldLootManager
         return visible;
     }
 
-    // Server-authoritative pickup eligibility gate (consumed by future Phase 007-F inventory pickup).
     public bool CanPickup(
         Guid lootId,
         Guid requesterCharacterId,
@@ -130,6 +141,29 @@ internal sealed class WorldLootManager
         return true;
     }
 
+    public string? MarkClaimedAndRemove(Guid lootId, Guid claimerCharId, string requestId, string itemDefId, int qty, long revision)
+    {
+        if (!activeById.Remove(lootId, out var inst))
+            return null;
+
+        inst.PendingClaims = 0;
+        inst.LastEventSeq = ++eventSequence;
+        RecordRecentId(lootId, claimed: true);
+        RecordRecentClaimReceipt(lootId, claimerCharId, requestId, itemDefId, qty, revision);
+        return LootProtocol.FormatDespawn(inst.Record.LootId, inst.Record.MapId, LootProtocol.ReasonClaimed, inst.LastEventSeq);
+    }
+
+    public string? MarkExpiredIfActive(Guid lootId)
+    {
+        if (!activeById.Remove(lootId, out var inst))
+            return null;
+
+        inst.PendingClaims = 0;
+        inst.LastEventSeq = ++eventSequence;
+        RecordRecentId(lootId, claimed: false);
+        return LootProtocol.FormatDespawn(inst.Record.LootId, inst.Record.MapId, LootProtocol.ReasonExpired, inst.LastEventSeq);
+    }
+
     public void StepLifecycle(
         DateTime utcNow,
         out List<WorldLootInstance>? becamePublic,
@@ -142,6 +176,10 @@ internal sealed class WorldLootManager
         DateTime now = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
         foreach (var inst in activeById.Values)
         {
+            // Defer removal while an atomic DB claim transaction is in flight so CLAIMED vs EXPIRED stay strictly consistent.
+            if (inst.PendingClaims > 0)
+                continue;
+
             if (inst.Record.ExpiresUtc <= now)
             {
                 expired ??= new List<WorldLootInstance>();
@@ -163,6 +201,7 @@ internal sealed class WorldLootManager
                 var inst = expired[i];
                 activeById.Remove(inst.Record.LootId);
                 inst.LastEventSeq = ++eventSequence;
+                RecordRecentId(inst.Record.LootId, claimed: false);
             }
         }
     }
@@ -211,5 +250,35 @@ internal sealed class WorldLootManager
         var instance = new WorldLootInstance(record, displayName, ++eventSequence);
         activeById.Add(record.LootId, instance);
         return instance;
+    }
+
+    private void RecordRecentId(Guid lootId, bool claimed)
+    {
+        if (claimed)
+        {
+            recentlyExpiredIds.Remove(lootId);
+            recentlyClaimedIds.Add(lootId);
+        }
+        else
+        {
+            recentlyClaimedIds.Remove(lootId);
+            recentlyExpiredIds.Add(lootId);
+        }
+        recentIdOrder.Enqueue(lootId);
+        while (recentIdOrder.Count > RecentHistoryCap)
+        {
+            var old = recentIdOrder.Dequeue();
+            recentlyClaimedIds.Remove(old);
+            recentlyExpiredIds.Remove(old);
+        }
+    }
+
+    private void RecordRecentClaimReceipt(Guid lootId, Guid charId, string requestId, string itemDefId, int qty, long revision)
+    {
+        var key = (lootId, charId, requestId);
+        recentClaims[key] = (itemDefId, qty, revision);
+        recentClaimOrder.Enqueue(key);
+        while (recentClaimOrder.Count > RecentHistoryCap)
+            recentClaims.Remove(recentClaimOrder.Dequeue());
     }
 }

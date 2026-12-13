@@ -44,6 +44,12 @@ public enum NetworkEventKind
     LootSpawn,
     LootPublic,
     LootDespawn,
+    InventoryBegin,
+    InventoryItem,
+    InventoryEnd,
+    InventoryDelta,
+    PickupOk,
+    PickupErr,
     LegacyPos,
     MoveRejected,
     AuthRequired,
@@ -72,6 +78,12 @@ public sealed class NetworkEvent
     public WorldLootSnapshot Loot { get; }
     public WorldLootPublicNotice LootPublic { get; }
     public WorldLootDespawnNotice LootDespawn { get; }
+    public InventorySnapshotNotice InventorySnapshot { get; }
+    public InventorySlotSnapshot InventorySlot { get; }
+    public InventoryDeltaNotice InventoryDelta { get; }
+    public PickupOkNotice PickupOk { get; }
+    public PickupErrNotice PickupErr { get; }
+    public long InventoryRevision { get; }
     public string Code { get; }
     public int Count { get; }
     public int MaxSlots { get; }
@@ -97,6 +109,12 @@ public sealed class NetworkEvent
         WorldLootSnapshot loot = null,
         WorldLootPublicNotice lootPublic = null,
         WorldLootDespawnNotice lootDespawn = null,
+        InventorySnapshotNotice inventorySnapshot = null,
+        InventorySlotSnapshot inventorySlot = null,
+        InventoryDeltaNotice inventoryDelta = null,
+        PickupOkNotice pickupOk = null,
+        PickupErrNotice pickupErr = null,
+        long inventoryRevision = 0,
         string code = null,
         int count = 0,
         int maxSlots = 0)
@@ -121,6 +139,12 @@ public sealed class NetworkEvent
         Loot = loot;
         LootPublic = lootPublic;
         LootDespawn = lootDespawn;
+        InventorySnapshot = inventorySnapshot;
+        InventorySlot = inventorySlot;
+        InventoryDelta = inventoryDelta;
+        PickupOk = pickupOk;
+        PickupErr = pickupErr;
+        InventoryRevision = inventoryRevision;
         Code = code;
         Count = count;
         MaxSlots = maxSlots;
@@ -160,6 +184,12 @@ public sealed class NetworkEvent
     public static NetworkEvent CreateLootSpawn(WorldLootSnapshot loot) => new NetworkEvent(NetworkEventKind.LootSpawn, loot: loot);
     public static NetworkEvent CreateLootPublic(WorldLootPublicNotice notice) => new NetworkEvent(NetworkEventKind.LootPublic, lootPublic: notice);
     public static NetworkEvent CreateLootDespawn(WorldLootDespawnNotice notice) => new NetworkEvent(NetworkEventKind.LootDespawn, lootDespawn: notice);
+    public static NetworkEvent CreateInventoryBegin(InventorySnapshotNotice notice) => new NetworkEvent(NetworkEventKind.InventoryBegin, inventorySnapshot: notice);
+    public static NetworkEvent CreateInventoryItem(InventorySlotSnapshot slot) => new NetworkEvent(NetworkEventKind.InventoryItem, inventorySlot: slot);
+    public static NetworkEvent CreateInventoryEnd(string charId, long revision) => new NetworkEvent(NetworkEventKind.InventoryEnd, code: charId, inventoryRevision: revision);
+    public static NetworkEvent CreateInventoryDelta(InventoryDeltaNotice delta) => new NetworkEvent(NetworkEventKind.InventoryDelta, inventoryDelta: delta);
+    public static NetworkEvent CreatePickupOk(PickupOkNotice ok) => new NetworkEvent(NetworkEventKind.PickupOk, pickupOk: ok);
+    public static NetworkEvent CreatePickupErr(PickupErrNotice err) => new NetworkEvent(NetworkEventKind.PickupErr, pickupErr: err);
     public static NetworkEvent CreateLegacyPos(string line) => new NetworkEvent(NetworkEventKind.LegacyPos, code: line);
     public static NetworkEvent CreateMoveRejected() => new NetworkEvent(NetworkEventKind.MoveRejected);
     public static NetworkEvent CreateAuthRequired() => new NetworkEvent(NetworkEventKind.AuthRequired);
@@ -220,6 +250,8 @@ public sealed class LocalConnection : MonoBehaviour
     public void Attack(int targetEntityId, int targetGeneration) => EnqueueCommand(CombatProtocol.FormatAttack(targetEntityId, targetGeneration));
     public void CancelAttack() => EnqueueCommand(CombatProtocol.CancelAttackVerb);
     public void Respawn() => EnqueueCommand(CombatProtocol.RespawnVerb);
+    public void RequestInventory() => EnqueueCommand(InventoryProtocol.GetInventoryVerb);
+    public void PickupLoot(string lootId, string requestId) => EnqueueCommand(InventoryProtocol.FormatPickup(lootId, requestId));
 
     public void Walk(string map, int generation, Vector3 point)
     {
@@ -560,6 +592,36 @@ public sealed class LocalConnection : MonoBehaviour
                 if (LootProtocol.TryParseDespawn(line, out var lootDespawn))
                 {
                     inbox.Enqueue(NetworkEvent.CreateLootDespawn(lootDespawn));
+                    continue;
+                }
+                if (InventoryProtocol.TryParseInventoryBegin(line, out var invBegin))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateInventoryBegin(invBegin));
+                    continue;
+                }
+                if (InventoryProtocol.TryParseInventoryItem(line, out var invItem))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateInventoryItem(invItem));
+                    continue;
+                }
+                if (InventoryProtocol.TryParseInventoryEnd(line, out var invEndCharId, out long invEndRev))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateInventoryEnd(invEndCharId, invEndRev));
+                    continue;
+                }
+                if (InventoryProtocol.TryParseInventoryDelta(line, out var invDelta))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateInventoryDelta(invDelta));
+                    continue;
+                }
+                if (InventoryProtocol.TryParsePickupOk(line, out var pickOk))
+                {
+                    inbox.Enqueue(NetworkEvent.CreatePickupOk(pickOk));
+                    continue;
+                }
+                if (InventoryProtocol.TryParsePickupErr(line, out var pickErr))
+                {
+                    inbox.Enqueue(NetworkEvent.CreatePickupErr(pickErr));
                     continue;
                 }
                 if (line.StartsWith("POS ", StringComparison.Ordinal))
