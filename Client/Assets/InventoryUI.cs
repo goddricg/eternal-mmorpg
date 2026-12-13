@@ -32,6 +32,8 @@ internal sealed class InventoryUI
         return PanelRect.Contains(topDown);
     }
 
+    private GUIStyle cachedTipStyle;
+
     public void Draw(
         int capacity,
         long revision,
@@ -39,7 +41,8 @@ internal sealed class InventoryUI
         IReadOnlyDictionary<string, Sprite> icons,
         string feedback,
         bool feedbackActive,
-        Action onRefresh)
+        Action onRefresh,
+        Font customFont = null)
     {
         if (!IsOpen) return;
 
@@ -113,7 +116,11 @@ internal sealed class InventoryUI
         }
         else if (feedbackActive && !string.IsNullOrEmpty(feedback))
         {
-            GUI.Label(new Rect(tipRect.x + 8f, tipRect.y + 8f, tipRect.width - 16f, 40f), feedback);
+            if (cachedTipStyle == null)
+                cachedTipStyle = new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 12 };
+            if (customFont != null && cachedTipStyle.font != customFont)
+                cachedTipStyle.font = customFont;
+            GUI.Label(new Rect(tipRect.x + 8f, tipRect.y + 8f, tipRect.width - 16f, 40f), feedback, cachedTipStyle);
         }
         else
         {

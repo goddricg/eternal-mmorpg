@@ -68,7 +68,7 @@ internal sealed class LootView : IDisposable
         Vector3 screen = view.WorldToScreenPoint(VisualPosition + Vector3.up * 0.25f);
         if (screen.z <= 0f) return false;
         pixelDist = Vector2.Distance(new Vector2(screen.x, screen.y), screenPos);
-        return pixelDist <= 34f;
+        return pixelDist <= 38f;
     }
 
     public void ApplySnapshotTiming(WorldLootSnapshot snapshot)

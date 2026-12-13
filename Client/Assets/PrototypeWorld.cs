@@ -74,6 +74,10 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     // Phase 007-F inventory & pickup state
     private readonly InventoryUI inventoryUi = new InventoryUI();
+    private readonly LootCursor lootCursor = new LootCursor();
+    private Font thaiOsFont;
+    private GUIStyle thaiFloatStyle;
+    private GUIStyle thaiBannerStyle;
     private readonly Dictionary<int, InventorySlotSnapshot> inventorySlots = new Dictionary<int, InventorySlotSnapshot>();
     private readonly Dictionary<int, InventorySlotSnapshot> stagedInventorySlots = new Dictionary<int, InventorySlotSnapshot>();
     private bool inInventorySnapshot;
@@ -237,6 +241,27 @@ public sealed class PrototypeWorld : MonoBehaviour
         ClearRemotes();
         ClearMonsters();
         ClearLoot();
+        lootCursor.Dispose();
+        if (thaiOsFont != null)
+        {
+            Destroy(thaiOsFont);
+            thaiOsFont = null;
+        }
+    }
+
+    private Font EnsureThaiFont()
+    {
+        if (thaiOsFont == null && !Application.isBatchMode)
+            thaiOsFont = Font.CreateDynamicFontFromOSFont(new[] { "Tahoma", "Leelawadee UI", "Segoe UI", "Arial Unicode MS" }, 14);
+        return thaiOsFont;
+    }
+
+    private bool IsPointerBlockedByUi(Vector2 screen)
+    {
+        bool inHud = screen.x <= 360 && screen.y >= Screen.height - 114;
+        bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 324;
+        bool inInv = inventoryUi.IsPointerOver(screen);
+        return inHud || inStats || inInv;
     }
 
     private void SetVisible(bool value)
@@ -872,16 +897,6 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (worldLoot.Count > maxObservedLootCount)
             maxObservedLootCount = worldLoot.Count;
 
-        if (showPopup)
-        {
-            bool isOurs = string.Equals(snapshot.OwnerCharacterId, localCharacterId, StringComparison.OrdinalIgnoreCase);
-            Color popupColor = snapshot.ItemDefinitionId == ItemCatalog.TestMaterial002Id
-                ? new Color(1f, 0.85f, 0.30f)
-                : new Color(0.55f, 0.94f, 1f);
-            string ownerNote = isOurs ? "Yours" : snapshot.OwnerName;
-            SpawnFloatingText(viewItem.GroundPosition, $"Drop: {snapshot.DisplayName} x{snapshot.Quantity} ({ownerNote})", popupColor);
-        }
-
         if (logEvent)
             Debug.Log($"LOOT_SPAWN id={snapshot.LootId} item={snapshot.ItemDefinitionId} qty={snapshot.Quantity} owner={snapshot.OwnerName} pub={(snapshot.IsPublic ? 1 : 0)} protMs={snapshot.ProtectRemainingMs} remMs={snapshot.RemainingMs} map={snapshot.MapId} loot={worldLoot.Count}");
     }
@@ -895,7 +910,6 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             viewItem.MarkPublic(notice.RemainingMs, notice.EventSeq);
             observedLootPublics++;
-            SpawnFloatingText(viewItem.GroundPosition, $"Public: {viewItem.DisplayName} x{viewItem.Quantity}", new Color(0.48f, 1f, 0.56f));
             Debug.Log($"LOOT_PUBLIC id={notice.LootId} item={viewItem.ItemDefinitionId} remMs={notice.RemainingMs} map={notice.MapId}");
         }
     }
@@ -919,14 +933,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             if (notice.EventSeq < viewItem.LastEventSeq)
                 return;
-            Vector3 pos = viewItem.GroundPosition;
-            string name = viewItem.DisplayName;
             viewItem.Dispose();
             worldLoot.Remove(notice.LootId);
             observedLootDespawns++;
-            bool claimed = string.Equals(notice.Reason, LootProtocol.ReasonClaimed, StringComparison.Ordinal);
-            if (!claimed)
-                SpawnFloatingText(pos, $"Expired: {name}", new Color(0.75f, 0.78f, 0.84f));
             Debug.Log($"LOOT_DESPAWN id={notice.LootId} map={notice.MapId} reason={notice.Reason} loot={worldLoot.Count}");
         }
     }
@@ -993,17 +1002,28 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         if (err == null) return;
         observedPickupErrCount++;
-        pickupFeedback = err.Code switch
+        if (err.Code == InventoryProtocol.ErrOwnerProtected)
         {
-            InventoryProtocol.ErrInvFull => "Inventory full! (Need enough space for full stack)",
-            InventoryProtocol.ErrOwnerProtected => "Loot is currently owner-protected.",
-            InventoryProtocol.ErrOutOfRange => "Too far away to pick up.",
-            InventoryProtocol.ErrExpired => "Loot already expired.",
-            InventoryProtocol.ErrAlreadyClaimed => "Loot already claimed.",
-            InventoryProtocol.ErrDead => "Cannot pick up while dead.",
-            _ => $"Pickup failed: {err.Code}"
-        };
-        pickupFeedbackUntil = Time.unscaledTime + 3.0f;
+            const string ownerDenyText = "ไม่สามารถเก็บไอเท็มได้";
+            pickupFeedback = ownerDenyText;
+            pickupFeedbackUntil = Time.unscaledTime + 3.0f;
+            combatStatusBanner = ownerDenyText;
+            combatBannerTimer = 2.6f;
+            SpawnFloatingText(player.transform.position, ownerDenyText, new Color(1f, 0.42f, 0.42f));
+        }
+        else
+        {
+            pickupFeedback = err.Code switch
+            {
+                InventoryProtocol.ErrInvFull => "Inventory full! (Need enough space for full stack)",
+                InventoryProtocol.ErrOutOfRange => "Too far away to pick up.",
+                InventoryProtocol.ErrExpired => "Loot already expired.",
+                InventoryProtocol.ErrAlreadyClaimed => "Loot already claimed.",
+                InventoryProtocol.ErrDead => "Cannot pick up while dead.",
+                _ => $"Pickup failed: {err.Code}"
+            };
+            pickupFeedbackUntil = Time.unscaledTime + 3.0f;
+        }
         Debug.Log($"PICKUP_ERR_CLIENT code={err.Code} loot={err.LootId} req={err.RequestId}");
     }
 
@@ -1187,6 +1207,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private void BeginClickPickupLoot(LootView clickedLoot)
     {
         if (clickedLoot == null || map == null || localDead) return;
+        lootCursor.NotifyLootClick();
         if (localTargetMonsterId > 0)
         {
             localTargetMonsterId = 0;
@@ -1325,6 +1346,7 @@ public sealed class PrototypeWorld : MonoBehaviour
 
         if (map == null || screenState != ClientScreenState.InWorld)
         {
+            lootCursor.ResetCursor();
             if (mpTesting) ExerciseMultiplayer();
             if (authTesting) ExerciseAuthPersistence();
             if (monsterTesting) ExerciseMonsterTest();
@@ -1394,19 +1416,44 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
 
         var mouse = Mouse.current;
+        LootView hoveredLootView = null;
+        bool hoveringLoot = false;
+        LootView clickedLoot = null;
+        MonsterView clickedMonster = null;
+        bool hitMon = false;
+        bool hitLoot = false;
+        float monDist = float.MaxValue;
+        float lootDist = float.MaxValue;
+
+        if (mouse != null && !localDead)
+        {
+            Vector2 screen = mouse.position.ReadValue();
+            if (!IsPointerBlockedByUi(screen))
+            {
+                hitMon = TryPickMonster(screen, out clickedMonster, out monDist);
+                hitLoot = TryPickLoot(screen, out clickedLoot, out lootDist);
+                hoveringLoot = hitLoot && (!hitMon || lootDist <= monDist);
+                if (hoveringLoot) hoveredLootView = clickedLoot;
+            }
+        }
+
+        if (localDead)
+            lootCursor.ResetCursor();
+        else
+            lootCursor.Update(
+                hoveringLoot,
+                hoveringLoot && mouse != null && mouse.leftButton.isPressed,
+                !string.IsNullOrEmpty(pendingPickupLootId),
+                Time.deltaTime);
+
         if (mouse != null && mouse.leftButton.wasPressedThisFrame && !localDead)
         {
             Vector2 screen = mouse.position.ReadValue();
-            bool inHud = screen.x <= 360 && screen.y >= Screen.height - 114;
-            bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 324;
-            bool inInv = inventoryUi.IsPointerOver(screen);
-            if (!inHud && !inStats && !inInv)
+            if (!IsPointerBlockedByUi(screen))
             {
-                bool hitMon = TryPickMonster(screen, out var clickedMonster, out float monDist);
-                bool hitLoot = TryPickLoot(screen, out var clickedLoot, out float lootDist);
-                if (hitLoot && (!hitMon || lootDist <= monDist))
+                if (hoveredLootView != null)
                 {
-                    BeginClickPickupLoot(clickedLoot);
+                    BeginClickPickupLoot(hoveredLootView);
                 }
                 else if (hitMon)
                 {
@@ -2224,12 +2271,19 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         if (floatingTexts.Count == 0) return;
         var prevColor = GUI.contentColor;
-        var style = new GUIStyle(GUI.skin.label)
+        if (thaiFloatStyle == null)
         {
-            alignment = TextAnchor.MiddleCenter,
-            fontStyle = FontStyle.Bold,
-            fontSize = 16
-        };
+            thaiFloatStyle = new GUIStyle(GUI.skin.label)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Bold,
+                fontSize = 15
+            };
+        }
+        var f = EnsureThaiFont();
+        if (f != null && thaiFloatStyle.font != f)
+            thaiFloatStyle.font = f;
+
         for (int i = 0; i < floatingTexts.Count; i++)
         {
             var ft = floatingTexts[i];
@@ -2240,7 +2294,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             var c = ft.Color;
             c.a = 1f - progress * 0.85f;
             GUI.contentColor = c;
-            GUI.Label(new Rect(screen.x - 50f, Screen.height - screen.y - 16f, 100f, 26f), ft.Text, style);
+            GUI.Label(new Rect(screen.x - 130f, Screen.height - screen.y - 16f, 260f, 28f), ft.Text, thaiFloatStyle);
         }
         GUI.contentColor = prevColor;
     }
@@ -2345,27 +2399,10 @@ public sealed class PrototypeWorld : MonoBehaviour
 
             foreach (var loot in worldLoot.Values)
             {
-                bool isOurs = string.Equals(loot.OwnerCharacterId, localCharacterId, StringComparison.OrdinalIgnoreCase);
-                string tag;
-                Color labelColor;
-                if (loot.IsPublic)
-                {
-                    tag = $"[PUBLIC {loot.RemainingTotalSecondsCeil}s]";
-                    labelColor = new Color(0.48f, 1f, 0.58f);
-                }
-                else if (isOurs)
-                {
-                    tag = $"[Yours {loot.RemainingProtectSecondsCeil}s]";
-                    labelColor = loot.ItemDefinitionId == ItemCatalog.TestMaterial002Id
-                        ? new Color(1f, 0.88f, 0.35f)
-                        : new Color(0.60f, 0.96f, 1f);
-                }
-                else
-                {
-                    tag = $"[Owner: {loot.OwnerName} {loot.RemainingProtectSecondsCeil}s]";
-                    labelColor = new Color(0.95f, 0.72f, 0.45f);
-                }
-                DrawLootLabel(loot.VisualPosition, $"{loot.DisplayName} x{loot.Quantity} {tag}", labelColor);
+                Color labelColor = loot.ItemDefinitionId == ItemCatalog.TestMaterial002Id
+                    ? new Color(1f, 0.88f, 0.35f)
+                    : new Color(0.60f, 0.96f, 1f);
+                DrawLootLabel(loot.VisualPosition, loot.DisplayName, labelColor);
             }
 
             DrawFloatingTexts();
@@ -2435,11 +2472,28 @@ public sealed class PrototypeWorld : MonoBehaviour
                 lootSprites,
                 pickupFeedback,
                 Time.unscaledTime < pickupFeedbackUntil,
-                () => link.RequestInventory());
+                () => link.RequestInventory(),
+                EnsureThaiFont());
         }
         if (!string.IsNullOrEmpty(combatStatusBanner) && screenState == ClientScreenState.InWorld)
         {
-            GUI.Box(new Rect(Screen.width * 0.5f - 140f, 14f, 280f, 28f), combatStatusBanner);
+            if (thaiBannerStyle == null)
+            {
+                thaiBannerStyle = new GUIStyle(GUI.skin.box)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontStyle = FontStyle.Bold,
+                    fontSize = 15
+                };
+                thaiBannerStyle.normal.textColor = new Color(1f, 0.90f, 0.72f);
+            }
+            var f = EnsureThaiFont();
+            if (f != null && thaiBannerStyle.font != f)
+                thaiBannerStyle.font = f;
+            Color prevBg = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.72f, 0.16f, 0.18f, 0.95f);
+            GUI.Box(new Rect(Screen.width * 0.5f - 170f, 14f, 340f, 34f), combatStatusBanner, thaiBannerStyle);
+            GUI.backgroundColor = prevBg;
         }
 
         if (localDead && screenState == ClientScreenState.InWorld)

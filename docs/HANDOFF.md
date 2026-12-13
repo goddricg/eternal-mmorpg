@@ -451,3 +451,29 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
 - **Next Authorized Action**:
   - Await **SAN Manual QA (`.\Tools\Play-Local.ps1 -Players 2`)** and **Mew / ChatGPT Code Review** on Draft PR (`feature/007f-inventory-pickup` → `main`). **Do NOT merge Draft PR or begin Phase 007-QA / Phase 008 without explicit SAN approval.**
 
+## Phase 007-F SAN Manual QA Revision & Final Acceptance Closure (`PR #9`), 2026-12-14
+
+- **Date / Time**: 2026-12-14 01:36 +07:00 (2026-12-13 18:36 UTC)
+- **Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
+- **SAN Manual QA Feedback & Polish Implemented**:
+  1. **Inventory Grid (`I`)**: Confirmed PASS by SAN (`4×5` grid, slot counter, functional toggle).
+  2. **Animated Cute Hand Cursor (`Client/Assets/LootCursor.cs` + `.meta`)**: Added procedural 32×32 `RGBA32` pixel-art Open Hand & Grabbing Hand cursors (lazy-initialized inside `Update()` via `EnsureTextures()` so MonoBehaviour construction stays Unity-safe). Hovering ground loot shows Open Hand; clicking/picking animates Grab ↔ Open cleanly (~9.5 Hz) and toggles on player clicks.
+  3. **Owner-Protected Alert & Minimal Ground Item Name (`Client/Assets/PrototypeWorld.cs`, `InventoryUI.cs`, `LootView.cs`)**: When a non-owner attempts to pick up protected loot (`OWNER_PROTECTED`), client displays crisp Thai warning **`"ไม่สามารถเก็บไอเท็มได้"`** (rendered cleanly with OS dynamic font fallback `Tahoma` / `Leelawadee UI` / `Segoe UI` across top-center banner, floating text, and Inventory feedback box). Ground loot label displays **only** the item name (`loot.DisplayName`), removing `[Yours ...s]`, `[Owner: ...s]`, quantity, and cooldown clutter.
+  4. **Silent `LPUBLIC` Transition**: Removed visible `[PUBLIC ...s]` ground text and `"Public: ..."` floating text while preserving underlying `30s` lock / `31–45s` public pickup / `45s` expiry behavior (`observedLootPublics` still synchronized cleanly from server).
+  5. **Death & Relogin Persistence**: Confirmed PASS by SAN (`0` item loss on death/respawn, preserved across logout/relogin).
+- **Updated Verified Build Hashes (Identical Tested Binaries)**:
+  - `Tools/Publish-Server.ps1`: exit 0 (`0 errors / 0 warnings`)
+    - `Builds/Server/EternalServer.dll`: SHA-256 `1051d201b24893dc22e17af81d6760a99d767064732ce02410354d78f824de33`
+    - `Builds/Server/Eternal.Shared.dll` == `Client/Assets/Eternal.Shared.dll`: SHA-256 `b47bb08d6ade7b865bffb390c92327c763b9852caae4067d58ed5367dece4a87`
+  - Unity `6000.7.0f1` `FoundationBuild.Windows` (`Builds/phase007f-rev2-build.log`): `UNITY_ERRORS=0 UNITY_WARNINGS=0`
+    - `Builds/Client/Eternal_Data/Managed/Assembly-CSharp.dll`: SHA-256 `cdb2e1853dd42fc7040108952bd6425d85f3b4918e0517714eb0375f6883915b`
+- **Post-Polish Full Verification & Regression Results**:
+  - `dotnet run --project Tests/VitalsOrder`: **PASS** (exit `0`)
+  - `python -B Tests/phase007f.py` (`Builds/phase007f-test/tmpjm7t5fx8`): **PASS** (exit `0`, all 7 Gates / 29 QA checks + Live 2-client Unity `--inv-test`: `owner pickOk=1 rev=1 slots=1 cap=20`, `observer observedDespawn=1 loot=0 sprites=0`, 0 Unity exceptions)
+  - Full Regression Suite: `phase007e.py`, `phase007d.py`, `phase007c.py`, `phase007b.py`, `phase007a.py`, `phase006.py`, `phase005.py`, `phase004.py`, `phase003.py` — **ALL PASS** (exit `0`)
+  - Post-Polish Telemetry: `tick_avg_ms = 0.0703 ms` (combat, max `10.7401 ms`) & `0.1696 ms` (Unity `--inv-test`, max `11.9511 ms`), `pickup_avg_ms = 0.4759–0.6774 ms`, `inv_tx_avg_ms = 32.2444–36.2691 ms` (off `WorldState.gate`), `slow_drops = 0`.
+- **Closure Authorization**: SAN explicitly verified 5/5 items and approved closing Phase 007-F upon passing retests ("ถ้าผ่าน คือตัดจบ phase นี้ได้เลย แล้วให้แจ้ง เพื่อรออนุมัติ phase ถัดไป").
+- **Next Authorized Action**:
+  - Phase 007-F closed & merged into `main` via PR #9 (`https://github.com/goddricg/eternal-mmorpg/pull/9`). **STOP and await explicit SAN approval before beginning Phase 007-QA or Phase 008.**
+
+
