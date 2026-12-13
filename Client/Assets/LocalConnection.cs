@@ -21,8 +21,17 @@ public sealed class LocalConnection : MonoBehaviour
         host.AddComponent<LocalConnection>();
     }
 
+    private volatile string snapshot;
+    private string pending;
+    public string Status => status;
+    public string Snapshot => snapshot;
+    public void Walk(string map, int generation, Vector3 point) =>
+        Interlocked.Exchange(ref pending, FormattableString.Invariant($"MOVE {map} {generation} {point.x:F4} {point.z:F4}"));
+
     private void Start()
     {
+        Application.targetFrameRate = 60;
+        gameObject.AddComponent<PrototypeWorld>();
         Application.runInBackground = true;
         var args = Environment.GetCommandLineArgs();
         try
@@ -59,10 +68,22 @@ public sealed class LocalConnection : MonoBehaviour
                     !Guid.TryParseExact(reply.Substring(Welcome.Length), "N", out var id))
                     throw new FormatException();
                 Report("Connected " + id.ToString("N"));
+                var ping = System.Diagnostics.Stopwatch.StartNew();
                 while (online && !stop.IsCancellationRequested)
                 {
+                    if (!test)
+                    {
+                        Send(stream, Interlocked.Exchange(ref pending, null) ?? "STATE");
+                        string state = Read(stream, HandshakeMs);
+                        if (state.StartsWith("POS ", StringComparison.Ordinal)) snapshot = state;
+                        else if (state != "ERROR MOVE") throw new FormatException();
+                        Thread.Sleep(25);
+                        if (ping.ElapsedMilliseconds < 2000) continue;
+                        ping.Restart();
+                    }
                     Send(stream, Eternal.Shared.Protocol.Ping);
                     if (Read(stream, HandshakeMs) != Pong) throw new FormatException();
+                    if (!test) continue;
                     Report("PONG " + id.ToString("N"));
                     for (int i = 0; i < 20 && online && !stop.IsCancellationRequested; i++)
                         Thread.Sleep(100);
@@ -77,6 +98,11 @@ public sealed class LocalConnection : MonoBehaviour
             {
                 Report("Connection lost " + e.GetType().Name);
             }
+            finally
+            {
+                snapshot = null;
+                Interlocked.Exchange(ref pending, null);
+            }
             stop.Token.WaitHandle.WaitOne(1000);
         }
     }
@@ -84,10 +110,6 @@ public sealed class LocalConnection : MonoBehaviour
     private void Update() { if (finished) Application.Quit(); }
     private void OnApplicationQuit() => stop.Cancel();
 
-    private void OnGUI()
-    {
-        GUI.Label(new Rect(16, 16, 520, 28), status);
-        if (GUI.Button(new Rect(16, 48, 130, 32), online ? "Disconnect" : "Reconnect"))
-            online = !online;
-    }
+    public void Toggle() => online = !online;
+    public bool Online => online;
 }

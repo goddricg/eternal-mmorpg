@@ -53,3 +53,10 @@ Phase 004 awaits SAN approval.
 ## Phase 004 preflight
 
 Started on clean main fb60e2b2185c8e031b72c80ac359b340d827ce05. SAN approved Phase 004. python Tests/phase003.py passed before edits with two clients and four distinct sessions. Evidence: Builds/004-before/regression.txt. Native MCP confirmed Bootstrap saved and empty. Left click to move, Q/E orbit and click the gold gate are prototype controls.
+
+## Phase 004 implementation
+
+Baseline checkpoint 17b7683. Shared/Map.cs defines two test maps. Server/Player.cs and Program.cs validate MOVE and produce POS. Client/Assets/LocalConnection.cs, PrototypeWorld.cs, Traveler.cs, Resources/Ground.mat, Unity metadata and Editor/FoundationBuild.cs provide runtime movement, presentation and build setup. Tests/phase004.py covers loopback validation and both real clients. README, Tools/Play-Local.ps1 and ADR-001 describe controls and transport.
+First run: two players completed ten round trips each with one sprite and one session per client. Phase 003 regression passed. First screenshot capture failed and two obsolete API warnings were observed. Revised capture and sprite counting for retest. Logs in Builds/004-first. SAN manual QA pending.
+
+Second run: the speed check using time.monotonic() failed once. Switched the test clock to time.perf_counter(), kept the same limit and measured 1.0029 units in 0.2007782 seconds. Both client runs and Phase 003 passed. Hidden player framebuffer captures were flat gray, so the test now captures the Unity camera target explicitly. Logs in Builds/004-second.

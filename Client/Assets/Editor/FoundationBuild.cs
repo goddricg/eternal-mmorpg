@@ -23,6 +23,8 @@ public static class FoundationBuild
                 throw new InvalidOperationException("Could not save Bootstrap.");
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(Bootstrap, true) };
         }
+        if (!System.IO.File.Exists("Assets/Resources/Ground.mat"))
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Universal Render Pipeline/Unlit")), "Assets/Resources/Ground.mat");
         var active = EditorSceneManager.OpenScene(Bootstrap);
         Debug.Log($"Foundation: {pipeline.name}, {active.path}, roots={active.rootCount}");
         if (active.rootCount != 0)

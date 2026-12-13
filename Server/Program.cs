@@ -58,10 +58,16 @@ void Serve(TcpClient peer)
             if (!sessions.TryAdd(id, peer)) throw new InvalidOperationException();
             Send(stream, Welcome + id.ToString("N"));
             Log($"CONNECTED {id:N} active={sessions.Count}");
+            var player = new Player();
             while (true)
             {
                 string message = Read(stream, IdleMs);
                 if (message == Bye) { Send(stream, Bye); return; }
+                if (message == "STATE" || message.StartsWith("MOVE ", StringComparison.Ordinal))
+                {
+                    Send(stream, player.Respond(message, id));
+                    continue;
+                }
                 if (message != Ping) { Reject(Invalid); return; }
                 Send(stream, Pong);
                 Log($"PONG {id:N}");

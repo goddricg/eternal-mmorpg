@@ -45,3 +45,14 @@ With the server stopped, run the automated two-player check:
     python Tests/phase003.py
 
 It starts and stops its own server and players. Inspect Builds/server.log and Builds/player0.log and player1.log. The server uses the .NET 10 x64 runtime.
+
+## Phase 004 — First playable
+
+Publish and build using the commands above. Start EternalServer.exe, then run Eternal.exe in a window. For one-click local testing use Tools/Play-Local.ps1 in PowerShell. The server is authoritative. Each connection shows its own test traveler. Position resets to Map_A on reconnect.
+
+- Left click the ground to walk. Click the gold circle to travel. Map_A is green and Map_B is blue.
+- Hold Q and E to orbit up to 90 degrees each way. Confirm your X/Z stays still during rotation, then click another destination.
+- Test ten round trips. Check that the abbreviated session stays the same, the spawn is clear of the gate and the traveler stays singular. Disconnect and reconnect to check that a fresh session starts.
+- SAN should report movement, camera, sprite and gate usability before acceptance.
+
+With the game server stopped, use python Tests/phase003.py and python Tests/phase004.py. The latter starts two players, projects gate targets to screen and exercises the real ground ray and network loop. Logs go to Builds/world-*.log. Interactive input is a separate human test.
