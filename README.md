@@ -97,3 +97,16 @@ Phase 006 adds persistent SQLite storage (`Microsoft.Data.Sqlite`, WAL mode behi
       python Tests/phase005.py
       python Tests/phase004.py
       python Tests/phase003.py
+
+## Phase 007-A — Character Stats Foundation
+
+Phase 007-A implements server-authoritative Character Stats (`STR/AGI/VIT/INT/DEX/LUK`, `HP + SP`, `Base Level`, `class_id = villager`, computed `MaxHp/MaxSp/ATK/DEF`) per [ADR 003](docs/ADR-003.md), non-destructive SQLite Schema Migration `v1 → v2` (`character_stats` with backfill of existing Phase 006 characters), strict rejection of client stat-modification attempts (`ERROR UNAUTHORIZED`), and a compact in-world Debug Stats Panel. All starter numbers remain provisional test values.
+
+- With the game server stopped, run the full Phase 007-A and Phase 003–006 verification suites:
+
+      . .\Tools\Enter-Development.ps1
+      python Tests/phase007a.py
+      python Tests/phase006.py
+      python Tests/phase005.py
+      python Tests/phase004.py
+      python Tests/phase003.py
