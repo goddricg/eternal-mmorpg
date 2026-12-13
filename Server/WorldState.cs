@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
+using Eternal.Server;
+using Eternal.Server.Monsters;
 using Eternal.Shared;
 
 // Server-authoritative world state owning all in-world entities, map memberships, active character locks, and tick updates.
@@ -12,19 +14,52 @@ internal sealed class WorldState
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Action<string> log;
     private readonly Action<Guid, string, float, float>? onTransferPersist;
+    private readonly MonsterManager monsters;
+    private readonly ServerMetrics metrics;
     private double lastStepSeconds;
     private int nextEntityId;
     private long tick;
 
-    public WorldState(Action<string> log, Action<Guid, string, float, float>? onTransferPersist = null)
+    public WorldState(
+        Action<string> log,
+        Action<Guid, string, float, float>? onTransferPersist = null,
+        MonsterManagerOptions? monsterOptions = null,
+        ServerMetrics? metrics = null)
     {
         this.log = log;
         this.onTransferPersist = onTransferPersist;
+        this.metrics = metrics ?? new ServerMetrics();
+        monsters = new MonsterManager(monsterOptions ?? new MonsterManagerOptions(), log);
+        monsters.InitializeSpawns(tick);
     }
 
     public int ActiveCount
     {
         get { lock (gate) return bySession.Count; }
+    }
+
+    public int ActiveMonsterCount
+    {
+        get { lock (gate) return monsters.ActiveCount; }
+    }
+
+    public string FormatMetricsSummary()
+    {
+        int players;
+        int monsterCount;
+        lock (gate)
+        {
+            players = bySession.Count;
+            monsterCount = monsters.ActiveCount;
+        }
+        return metrics.FormatSummary(players, monsterCount);
+    }
+
+    private int AllocatePlayerEntityIdLocked()
+    {
+        if (nextEntityId + 1 >= MonsterProtocol.EntityIdBase)
+            throw new InvalidOperationException("Player EntityId range exhausted before MonsterProtocol.EntityIdBase.");
+        return ++nextEntityId;
     }
 
     public bool IsCharacterLocked(Guid characterId)
@@ -55,8 +90,8 @@ internal sealed class WorldState
         lock (gate)
         {
             persistAfterLock = StepAllLocked();
-            int entityId = ++nextEntityId;
-            player = new Player(entityId, sessionId, disconnectSlowPeer);
+            int entityId = AllocatePlayerEntityIdLocked();
+            player = new Player(entityId, sessionId, disconnectSlowPeer, metrics: metrics);
             if (!bySession.TryAdd(sessionId, player) || !byEntityId.TryAdd(entityId, player))
                 throw new InvalidOperationException("Duplicate session or entity id.");
             tick++;
@@ -105,8 +140,8 @@ internal sealed class WorldState
             if (wasSanitized)
                 log($"SANITIZE_SPAWN char={characterId:N} raw={savedMapId}({savedX:F4},{savedZ:F4}) -> {map.Id}({pos.X:F4},{pos.Y:F4})");
 
-            int entityId = ++nextEntityId;
-            player = new Player(entityId, sessionId, disconnectSlowPeer, map, pos, characterName, accountId, characterId, stats)
+            int entityId = AllocatePlayerEntityIdLocked();
+            player = new Player(entityId, sessionId, disconnectSlowPeer, map, pos, characterName, accountId, characterId, stats, metrics)
             {
                 SyncEnabled = true
             };
@@ -366,12 +401,85 @@ internal sealed class WorldState
 
     public void StepTick()
     {
+        long startTs = Stopwatch.GetTimestamp();
         List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
         lock (gate)
         {
             persistAfterLock = StepAllLocked();
         }
         DispatchTransferPersistence(persistAfterLock);
+        double elapsedMs = (Stopwatch.GetTimestamp() - startTs) * 1000d / Stopwatch.Frequency;
+        metrics.RecordTick(elapsedMs);
+    }
+
+    // Local-stdin admin/test harness lifecycle hooks (never exposed over TCP).
+    public bool TryAdminDespawnMonster(int entityId, string reason = MonsterProtocol.ReasonLifecycle)
+    {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        bool ok;
+        lock (gate)
+        {
+            persistAfterLock = StepAllLocked();
+            long nextTick = tick + 1;
+            ok = monsters.TryDespawn(entityId, reason, nextTick, out var evt);
+            if (ok && evt.HasValue)
+            {
+                tick = nextTick;
+                BroadcastMonsterEventLocked(evt.Value, excludedPeerIds: null);
+            }
+        }
+        DispatchTransferPersistence(persistAfterLock);
+        return ok;
+    }
+
+    public bool TryAdminDisplaceMonster(int entityId, float x, float z)
+    {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        bool ok;
+        lock (gate)
+        {
+            persistAfterLock = StepAllLocked();
+            long nextTick = tick + 1;
+            ok = monsters.TryDisplaceAdmin(entityId, x, z, nextTick, out var evt);
+            if (ok && evt.HasValue)
+            {
+                tick = nextTick;
+                BroadcastMonsterEventLocked(evt.Value, excludedPeerIds: null);
+            }
+        }
+        DispatchTransferPersistence(persistAfterLock);
+        return ok;
+    }
+
+    public bool TryAdminSpawnSlot(string spawnPointId)
+    {
+        List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? persistAfterLock;
+        bool ok;
+        lock (gate)
+        {
+            persistAfterLock = StepAllLocked();
+            long nextTick = tick + 1;
+            ok = monsters.TrySpawnOnSlotAdmin(spawnPointId, nextTick, out var evt);
+            if (ok && evt.HasValue)
+            {
+                tick = nextTick;
+                BroadcastMonsterEventLocked(evt.Value, excludedPeerIds: null);
+            }
+        }
+        DispatchTransferPersistence(persistAfterLock);
+        return ok;
+    }
+
+    private void BroadcastMonsterEventLocked(MonsterWorldEvent evt, HashSet<int>? excludedPeerIds)
+    {
+        foreach (var peer in bySession.Values)
+        {
+            if (!peer.SyncEnabled || peer.Map.Id != evt.MapId)
+                continue;
+            if (excludedPeerIds != null && excludedPeerIds.Contains(peer.EntityId))
+                continue;
+            peer.Enqueue(evt.WireLine, isMonster: true);
+        }
     }
 
     private void DispatchTransferPersistence(List<(Guid CharacterId, string MapId, float PosX, float PosZ)>? transfers)
@@ -386,14 +494,14 @@ internal sealed class WorldState
         double now = clock.Elapsed.TotalSeconds;
         double delta = now - lastStepSeconds;
         lastStepSeconds = now;
-        if (delta <= 0d || bySession.Count == 0) return null;
+        if (delta <= 0d) return null;
 
         float elapsed = (float)delta;
         List<(Player Player, Map OldMap)>? transfers = null;
         List<Player>? changed = null;
         List<(Guid, string, float, float)>? persistTransfers = null;
 
-        // Phase 1: Advance authoritative movement & map transfers for every player.
+        // Phase 1A: Advance authoritative movement & map transfers for every player.
         foreach (var player in bySession.Values)
         {
             player.Advance(elapsed, out var oldMap);
@@ -415,8 +523,24 @@ internal sealed class WorldState
             }
         }
 
-        if (transfers == null && changed == null) return null;
-        tick++;
+        bool tickAllocated = false;
+        long EnsureTick()
+        {
+            if (!tickAllocated)
+            {
+                tick++;
+                tickAllocated = true;
+            }
+            return tick;
+        }
+
+        if (transfers != null || changed != null)
+            EnsureTick();
+
+        // Phase 1B: Advance authoritative server-side monster spawns, timers & FSM AI.
+        var monsterEvents = monsters.Step(elapsed, EnsureTick);
+
+        if (transfers == null && changed == null && monsterEvents == null) return null;
 
         HashSet<int>? transferredIds = null;
         if (transfers != null)
@@ -424,7 +548,7 @@ internal sealed class WorldState
             transferredIds = new HashSet<int>();
             foreach (var item in transfers) transferredIds.Add(item.Player.EntityId);
 
-            // Phase 2A: Emit map-isolated despawns, spawns, and destination snapshots.
+            // Phase 2A: Emit map-isolated despawns, spawns, and destination snapshots (including map monsters).
             foreach (var (mover, oldMap) in transfers)
             {
                 string despawnLine = WorldProtocol.FormatDespawn(mover.EntityId, oldMap.Id, WorldProtocol.ReasonMap, tick);
@@ -453,7 +577,7 @@ internal sealed class WorldState
             }
         }
 
-        // Phase 2B: Emit movement deltas to self and same-map peers.
+        // Phase 2B: Emit player movement deltas to self and same-map peers.
         if (changed != null)
         {
             foreach (var mover in changed)
@@ -474,6 +598,13 @@ internal sealed class WorldState
             }
         }
 
+        // Phase 2C: Emit map-isolated monster lifecycle & AI updates to non-transferred same-map peers.
+        if (monsterEvents != null)
+        {
+            for (int i = 0; i < monsterEvents.Count; i++)
+                BroadcastMonsterEventLocked(monsterEvents[i], transferredIds);
+        }
+
         return persistTransfers;
     }
 
@@ -486,9 +617,12 @@ internal sealed class WorldState
             if (other.EntityId != target.EntityId && other.Map.Id == target.Map.Id)
                 peers.Add(other);
         }
+        var mapMonsters = monsters.GetMonstersOnMap(target.Map.Id);
         target.Enqueue(WorldProtocol.FormatSnapBegin(snapshotTick, target.Map.Id, target.Generation, peers.Count));
         foreach (var peer in peers)
             target.Enqueue(peer.FormatSpawn(snapshotTick));
+        for (int i = 0; i < mapMonsters.Count; i++)
+            target.Enqueue(mapMonsters[i].FormatSpawn(snapshotTick), isMonster: true);
         target.Enqueue(WorldProtocol.FormatSnapEnd(snapshotTick, target.Map.Id, target.Generation));
     }
 }

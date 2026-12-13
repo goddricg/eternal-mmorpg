@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Threading.Channels;
+using Eternal.Server;
 using Eternal.Shared;
 
 // Authoritative server-side player entity managed strictly under WorldState lock.
@@ -21,6 +22,7 @@ internal sealed class Player
     public Channel<string> Outbound { get; }
 
     private readonly Action disconnectSlowPeer;
+    private readonly ServerMetrics? metrics;
     private Vector2 lastSentPosition;
     private Vector2 lastSentTarget;
     private bool lastSentMoving;
@@ -47,7 +49,8 @@ internal sealed class Player
         string? customTag = null,
         Guid? accountId = null,
         Guid? characterId = null,
-        CharacterStatsSnapshot? initialStats = null)
+        CharacterStatsSnapshot? initialStats = null,
+        ServerMetrics? metrics = null)
     {
         EntityId = entityId;
         SessionId = sessionId;
@@ -56,6 +59,7 @@ internal sealed class Player
         Stats = initialStats;
         Tag = string.IsNullOrEmpty(customTag) ? WorldProtocol.FormatTag(entityId, sessionId) : customTag;
         this.disconnectSlowPeer = disconnectSlowPeer;
+        this.metrics = metrics;
         Map = initialMap ?? Map.All["Map_A"];
         Position = Target = initialPosition ?? Map.Spawn;
         lastSentPosition = Position;
@@ -146,12 +150,15 @@ internal sealed class Player
     public string FormatUpdate(long tick) =>
         WorldProtocol.FormatUpdate(EntityId, Map.Id, Position.X, Position.Y, Target.X, Target.Y, Moving, tick);
 
-    public void Enqueue(string line)
+    public void Enqueue(string line, bool isMonster = false)
     {
         if (!Outbound.Writer.TryWrite(line))
         {
+            metrics?.RecordSlowPeerDrop();
             Outbound.Writer.TryComplete();
             disconnectSlowPeer();
+            return;
         }
+        metrics?.RecordOutbound(isMonster, Outbound.Reader.Count);
     }
 }
