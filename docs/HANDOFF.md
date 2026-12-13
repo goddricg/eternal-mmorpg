@@ -41,3 +41,11 @@ The root commit on main records this foundation. Resolve its SHA with git rev-li
 ## Phase 003 decision pending
 
 Phase 002 closed on main at be131fec2b9518371c4fa4c24a0ae58b88ef7854. The working tree was clean after the initial commit. See [ADR 001](ADR-001.md) for TCP, WebSocket and UDP comparison. Get-NetTCPConnection and Get-NetUDPEndpoint returned zero matches for 47777. Await SAN protocol selection before implementation.
+
+## Phase 003 — TCP v1, 2026-12-13
+
+SAN approved [ADR 001](ADR-001.md). Branch main, proposal 447dc8f13ac5b84cf797a1ca60c8502abb6b2fef, implementation 79ba9000605480214e5e2f42fd05f3e52b415e26. The Phase 002 executable hash above is historical.
+Changed AGENTS.md, README.md, .gitignore, ADR, Eternal.slnx, Server and Shared projects, Client/Assets/LocalConnection.cs and Unity metadata, Tools/Publish-Server.ps1 and Tests/phase003.py. Build the shared DLL before opening Unity after checkout. See README for exact commands.
+Ran Tools/Publish-Server.ps1 and FoundationBuild.Windows. Fixed ambiguous Timeout and Ping references before successful builds. Unity reported 0 errors and warnings. Server and Unity input DLLs matched SHA256 23DF11D000C2F68223C24F8102B5DE6AF674577E545E6C3BBA419DA35B66E9CA.
+python Tests/phase003.py exited 0. At 06:43 UTC Builds/server.log recorded LISTEN 127.0.0.1:47777, rejection of version, invalid ASCII, malformed commands before and after handshake, oversize and timeout, active=2, PONG, disconnects and STOP active=0. Builds/player0.log and player1.log showed separate Unity processes 5876 and 26840. Session prefixes 4b335968 to 51b8420f and f237ea4f to 0894c604 after graceful reconnect. Automated --session-test exercises the connection loop. Manual button interaction remains unverified. Logs are local and overwritten by a new test run.
+Phase 004 awaits SAN approval.
