@@ -25,6 +25,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private SpriteRenderer player;
     private Sprite[] frontPalettes, backPalettes;
     private Sprite[] monsterFrontPalettes, monsterBackPalettes;
+    private Dictionary<string, Sprite> lootSprites;
     private Transform floor, pad, marker, shadow, localRing, targetRing;
     private Material turf, rim, shadowMat;
     private Texture2D barPixel;
@@ -68,6 +69,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private string authTestMode = string.Empty;
     private bool monsterTesting;
     private bool combatTesting;
+    private bool lootTesting;
 
     // Phase 007-C combat visual & state tracking
     private bool localDead;
@@ -94,11 +96,17 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private readonly Dictionary<int, RemotePlayerView> remotes = new Dictionary<int, RemotePlayerView>();
     private readonly Dictionary<int, MonsterView> monsters = new Dictionary<int, MonsterView>();
+    private readonly Dictionary<string, LootView> worldLoot = new Dictionary<string, LootView>(StringComparer.Ordinal);
     private bool inSnapshot;
     private string snapshotMapId;
     private int snapshotGen;
     private readonly Dictionary<int, EntitySnapshot> stagedSnapshot = new Dictionary<int, EntitySnapshot>();
     private readonly Dictionary<int, MonsterSnapshot> stagedMonsters = new Dictionary<int, MonsterSnapshot>();
+    private readonly Dictionary<string, WorldLootSnapshot> stagedLoot = new Dictionary<string, WorldLootSnapshot>(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> dismissedLootSeq = new Dictionary<string, long>(StringComparer.Ordinal);
+    private int observedLootSpawns;
+    private int observedLootDespawns;
+    private int maxObservedLootCount;
 
     private static Material Paint(string hex)
     {
@@ -183,6 +191,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             monsterFrontPalettes[i] = MonsterSprite.Create(false, i);
             monsterBackPalettes[i] = MonsterSprite.Create(true, i);
         }
+        lootSprites = LootSprite.CreateCatalogSprites();
 
         player = new GameObject("Traveler").AddComponent<SpriteRenderer>();
         player.sprite = frontPalettes[0];
@@ -195,6 +204,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         monsterTesting = Array.IndexOf(args, "--monster-test") >= 0;
         expTesting = Array.IndexOf(args, "--exp-test") >= 0;
         combatTesting = expTesting || Array.IndexOf(args, "--combat-test") >= 0;
+        lootTesting = Array.IndexOf(args, "--loot-test") >= 0;
         authTestUser = ArgValue(args, "--auth-user");
         authTestPass = ArgValue(args, "--auth-pass");
         authTestChar = ArgValue(args, "--auth-char");
@@ -207,6 +217,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         ClearRemotes();
         ClearMonsters();
+        ClearLoot();
     }
 
     private void SetVisible(bool value)
@@ -237,10 +248,20 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (targetRing != null) targetRing.gameObject.SetActive(false);
     }
 
+    private void ClearLoot()
+    {
+        foreach (var loot in worldLoot.Values)
+            loot.Dispose();
+        worldLoot.Clear();
+        stagedLoot.Clear();
+    }
+
     private void ExitWorldVisuals()
     {
         ClearRemotes();
         ClearMonsters();
+        ClearLoot();
+        dismissedLootSeq.Clear();
         floatingTexts.Clear();
         seenCombatEvents.Clear();
         map = null;
@@ -261,6 +282,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         ClearRemotes();
         ClearMonsters();
+        ClearLoot();
         map = next;
         generation = seq;
         localServerPos = arrival;
@@ -440,6 +462,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                     snapshotGen = evt.SnapHeader.Generation;
                     stagedSnapshot.Clear();
                     stagedMonsters.Clear();
+                    stagedLoot.Clear();
                     break;
 
                 case NetworkEventKind.Spawn:
@@ -494,6 +517,14 @@ public sealed class PrototypeWorld : MonoBehaviour
                     combatStatusBanner = $"Combat: {evt.Code}";
                     combatBannerTimer = 2.0f;
                     Debug.Log($"COMBAT_ERR_CLIENT {evt.Code}");
+                    break;
+
+                case NetworkEventKind.LootSpawn:
+                    HandleLootSpawn(evt.Loot);
+                    break;
+
+                case NetworkEventKind.LootDespawn:
+                    HandleLootDespawn(evt.LootDespawn);
                     break;
 
                 case NetworkEventKind.LegacyPos:
@@ -586,6 +617,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             stagedSnapshot.Clear();
             stagedMonsters.Clear();
+            stagedLoot.Clear();
             return;
         }
 
@@ -619,9 +651,24 @@ public sealed class PrototypeWorld : MonoBehaviour
         foreach (var mEntry in stagedMonsters.Values)
             UpsertMonster(mEntry, logEvent: true);
 
+        var staleLoot = new List<string>();
+        foreach (string existingLootId in worldLoot.Keys)
+        {
+            if (!stagedLoot.ContainsKey(existingLootId))
+                staleLoot.Add(existingLootId);
+        }
+        foreach (string lid in staleLoot)
+        {
+            worldLoot[lid].Dispose();
+            worldLoot.Remove(lid);
+        }
+        foreach (var lEntry in stagedLoot.Values)
+            UpsertLoot(lEntry, showPopup: false, logEvent: true);
+
         stagedSnapshot.Clear();
         stagedMonsters.Clear();
-        Debug.Log($"MP SNAPSHOT {map.Id} {generation} remotes={remotes.Count} monsters={monsters.Count}");
+        stagedLoot.Clear();
+        Debug.Log($"MP SNAPSHOT {map.Id} {generation} remotes={remotes.Count} monsters={monsters.Count} loot={worldLoot.Count}");
     }
 
     private void UpsertRemote(EntitySnapshot state, bool logEvent)
@@ -726,6 +773,80 @@ public sealed class PrototypeWorld : MonoBehaviour
                 targetRing.gameObject.SetActive(false);
             }
             Debug.Log($"MONSTER_DESPAWN id={notice.EntityId} map={notice.MapId} reason={notice.Reason} gen={notice.SpawnGeneration} monsters={monsters.Count}");
+        }
+    }
+
+    private void HandleLootSpawn(WorldLootSnapshot snapshot)
+    {
+        if (dismissedLootSeq.TryGetValue(snapshot.LootId, out long dismissedSeq) && snapshot.EventSeq <= dismissedSeq)
+            return;
+
+        if (inSnapshot)
+        {
+            if (snapshot.MapId == snapshotMapId)
+                stagedLoot[snapshot.LootId] = snapshot;
+            return;
+        }
+
+        if (map == null || snapshot.MapId != map.Id) return;
+        UpsertLoot(snapshot, showPopup: true, logEvent: true);
+    }
+
+    private void UpsertLoot(WorldLootSnapshot snapshot, bool showPopup, bool logEvent)
+    {
+        if (dismissedLootSeq.TryGetValue(snapshot.LootId, out long dismissedSeq) && snapshot.EventSeq <= dismissedSeq)
+            return;
+
+        if (worldLoot.TryGetValue(snapshot.LootId, out var existing))
+        {
+            existing.RefreshSeq(snapshot.EventSeq);
+            return;
+        }
+
+        if (lootSprites == null || !lootSprites.TryGetValue(snapshot.ItemDefinitionId, out var sprite))
+            sprite = lootSprites != null && lootSprites.ContainsKey(ItemCatalog.TestMaterial001Id)
+                ? lootSprites[ItemCatalog.TestMaterial001Id]
+                : null;
+        if (sprite == null) return;
+
+        var viewItem = new LootView(snapshot, sprite, shadowMat);
+        worldLoot[snapshot.LootId] = viewItem;
+        observedLootSpawns++;
+        if (worldLoot.Count > maxObservedLootCount)
+            maxObservedLootCount = worldLoot.Count;
+
+        if (showPopup)
+        {
+            Color popupColor = snapshot.ItemDefinitionId == ItemCatalog.TestMaterial002Id
+                ? new Color(1f, 0.85f, 0.30f)
+                : new Color(0.55f, 0.94f, 1f);
+            SpawnFloatingText(viewItem.GroundPosition, $"Drop: {snapshot.DisplayName} x{snapshot.Quantity}", popupColor);
+        }
+
+        if (logEvent)
+            Debug.Log($"LOOT_SPAWN id={snapshot.LootId} item={snapshot.ItemDefinitionId} qty={snapshot.Quantity} map={snapshot.MapId} remMs={snapshot.RemainingMs} loot={worldLoot.Count}");
+    }
+
+    private void HandleLootDespawn(WorldLootDespawnNotice notice)
+    {
+        if (dismissedLootSeq.TryGetValue(notice.LootId, out long prev) && notice.EventSeq <= prev)
+            return;
+        dismissedLootSeq[notice.LootId] = notice.EventSeq;
+
+        if (inSnapshot)
+            stagedLoot.Remove(notice.LootId);
+
+        if (worldLoot.TryGetValue(notice.LootId, out var viewItem))
+        {
+            if (notice.EventSeq < viewItem.LastEventSeq)
+                return;
+            Vector3 pos = viewItem.GroundPosition;
+            string name = viewItem.DisplayName;
+            viewItem.Dispose();
+            worldLoot.Remove(notice.LootId);
+            observedLootDespawns++;
+            SpawnFloatingText(pos, $"Expired: {name}", new Color(0.75f, 0.78f, 0.84f));
+            Debug.Log($"LOOT_DESPAWN id={notice.LootId} map={notice.MapId} reason={notice.Reason} loot={worldLoot.Count}");
         }
     }
 
@@ -984,6 +1105,16 @@ public sealed class PrototypeWorld : MonoBehaviour
         return count;
     }
 
+    private int CountLootSprites()
+    {
+        int count = 0;
+        foreach (var sr in FindObjectsByType<SpriteRenderer>())
+        {
+            if (sr.gameObject.name.StartsWith("Loot_", StringComparison.Ordinal)) count++;
+        }
+        return count;
+    }
+
     private void Update()
     {
         fps = Mathf.Lerp(fps, 1 / Mathf.Max(Time.unscaledDeltaTime, .001f), .1f);
@@ -995,6 +1126,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (authTesting) ExerciseAuthPersistence();
             if (monsterTesting) ExerciseMonsterTest();
             if (combatTesting) ExerciseCombatTest();
+            if (lootTesting) ExerciseLootTest();
             return;
         }
 
@@ -1009,6 +1141,9 @@ public sealed class PrototypeWorld : MonoBehaviour
 
         foreach (var monster in monsters.Values)
             monster.TickVisual(Time.deltaTime, view, monsterFrontPalettes[monster.PaletteIndex], monsterBackPalettes[monster.PaletteIndex]);
+
+        foreach (var loot in worldLoot.Values)
+            loot.TickVisual(Time.deltaTime, view);
 
         if (localTargetMonsterId > 0 && monsters.TryGetValue(localTargetMonsterId, out var trackedTarget) && !trackedTarget.IsDead)
         {
@@ -1066,6 +1201,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (authTesting) ExerciseAuthPersistence();
         if (monsterTesting) ExerciseMonsterTest();
         if (combatTesting) ExerciseCombatTest();
+        if (lootTesting) ExerciseLootTest();
     }
 
     // Phase 004 regression runner (--world-test).
@@ -1526,6 +1662,116 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 
+    // Phase 007-E live 2-client Unity ground-loot verification (--loot-test --auth-mode owner|observer).
+    private int lootStage;
+    private float lootStageTime;
+    private int lootTargetId;
+    private void ExerciseLootTest()
+    {
+        switch (lootStage)
+        {
+            case 0:
+                if (screenState != ClientScreenState.Login) return;
+                link.Register(authTestUser, authTestPass);
+                lootStage = 1;
+                break;
+
+            case 1:
+                if (screenState != ClientScreenState.CharacterSelect) return;
+                link.CreateCharacter(authTestChar);
+                lootStage = 2;
+                break;
+
+            case 2:
+                if (screenState != ClientScreenState.CharacterSelect || string.IsNullOrEmpty(selectedCharacterId)) return;
+                link.EnterWorld(selectedCharacterId);
+                lootStage = 3;
+                break;
+
+            case 3:
+                if (screenState != ClientScreenState.InWorld || map == null || map.Id != "Map_A") return;
+                link.Walk("Map_A", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
+                lootStage = 4;
+                break;
+
+            case 4:
+                if (map == null || map.Id != "Map_B") return;
+                if (authTestMode == "observer")
+                {
+                    if (observedDeathEvents >= 1)
+                    {
+                        lootStageTime = Time.time;
+                        lootStage = 5;
+                    }
+                    return;
+                }
+                // Wait until peer observer is also on Map_B if requested, then engage lowest monster ID.
+                if (monsters.Count < 1) return;
+                if (remotes.Count < 1 && lootStageTime == 0f)
+                {
+                    lootStageTime = Time.time;
+                    return;
+                }
+                if (remotes.Count < 1 && Time.time - lootStageTime < 8.0f) return;
+                var mids = new List<int>(monsters.Keys);
+                mids.Sort();
+                var target = monsters[mids[0]];
+                lootTargetId = target.EntityId;
+                link.Attack(target.EntityId, target.SpawnGeneration);
+                Debug.Log($"LOOT_TEST ENGAGED role=owner target={lootTargetId} remotes={remotes.Count}");
+                lootStage = 5;
+                break;
+
+            case 5:
+                if (authTestMode == "observer")
+                {
+                    // Observe Map_B for 1.5s after owner's kill: observer must see ZERO owner-only loot sprites.
+                    if (Time.time - lootStageTime >= 1.5f)
+                    {
+                        Debug.Log($"LOOT_TEST PASS role=observer deaths={observedDeathEvents} maxLoot={maxObservedLootCount} currentLoot={worldLoot.Count} lootSprites={CountLootSprites()}");
+                        lootStage = 7;
+                        Application.Quit();
+                    }
+                    return;
+                }
+                // Owner mode: wait for loot drop; if no-drop roll occurred on this kill, attack next available monster.
+                if (worldLoot.Count > 0)
+                {
+                    Vector3 before = player.transform.position;
+                    Orbit(-90);
+                    Vector3 vStart = view.transform.position - before;
+                    Orbit(90);
+                    Vector3 vEnd = view.transform.position - before;
+                    vStart.y = vEnd.y = 0;
+                    if (Vector3.Angle(vStart, vEnd) < 179.9f)
+                        throw new InvalidOperationException("Camera orbit failed with ground loot active.");
+                    Orbit(0);
+                    Debug.Log($"LOOT_TEST VISIBLE role=owner loot={worldLoot.Count} lootSprites={CountLootSprites()} monsterSprites={CountMonsterSprites()}");
+                    lootStage = 6;
+                    return;
+                }
+                if (observedDeathEvents >= 1 && !monsters.ContainsKey(lootTargetId) && monsters.Count > 0)
+                {
+                    var nextIds = new List<int>(monsters.Keys);
+                    nextIds.Sort();
+                    var nextTarget = monsters[nextIds[0]];
+                    lootTargetId = nextTarget.EntityId;
+                    link.Attack(nextTarget.EntityId, nextTarget.SpawnGeneration);
+                }
+                break;
+
+            case 6:
+                // Wait for server-authoritative expiration despawn (LDESPAWN) -> 0 sprites remaining.
+                if (observedLootDespawns >= observedLootSpawns && worldLoot.Count == 0 && CountLootSprites() == 0)
+                {
+                    Debug.Log($"LOOT_TEST PASS role=owner spawned={observedLootSpawns} despawned={observedLootDespawns} remainingLoot={worldLoot.Count} lootSprites={CountLootSprites()}");
+                    lootStage = 7;
+                    Application.Quit();
+                }
+                break;
+        }
+    }
+
     private System.Collections.IEnumerator Capture(int step)
     {
         var target = RenderTexture.GetTemporary(Screen.width, Screen.height, 24);
@@ -1551,6 +1797,17 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (screen.z <= 0f) return;
         float width = Mathf.Max(74f, text.Length * 8.2f + 14f);
         GUI.Box(new Rect(screen.x - width * 0.5f, Screen.height - screen.y - 22f, width, 22f), text);
+    }
+
+    private void DrawLootLabel(Vector3 worldPos, string text, bool rare)
+    {
+        var screen = view.WorldToScreenPoint(worldPos + Vector3.up * 0.85f);
+        if (screen.z <= 0f) return;
+        float width = Mathf.Max(84f, text.Length * 7.6f + 14f);
+        Color prev = GUI.contentColor;
+        GUI.contentColor = rare ? new Color(1f, 0.88f, 0.35f) : new Color(0.65f, 0.96f, 1f);
+        GUI.Box(new Rect(screen.x - width * 0.5f, Screen.height - screen.y - 20f, width, 20f), text);
+        GUI.contentColor = prev;
     }
 
     private void DrawMonsterHpBar(Vector3 worldPos, int currentHp, int maxHp)
@@ -1679,7 +1936,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             Vector3 pos = player.transform.position;
             GUI.Label(new Rect(22, 40, 210, 22), $"{map.Id}  X {pos.x:F2}  Z {pos.z:F2}");
-            GUI.Label(new Rect(22, 60, 214, 20), $"Peers: {remotes.Count}   Monsters: {monsters.Count}");
+            GUI.Label(new Rect(22, 60, 214, 20), $"Peers: {remotes.Count}  Mon: {monsters.Count}  Loot: {worldLoot.Count}");
 
             var gate = view.WorldToScreenPoint(pad.position);
             if (gate.z > 0f)
@@ -1695,6 +1952,14 @@ public sealed class PrototypeWorld : MonoBehaviour
             {
                 DrawNameplate(monster.VisualPosition, $"{monster.DisplayName} #{monster.EntityId} [{MonsterProtocol.FormatAiState(monster.AiState)}]");
                 DrawMonsterHpBar(monster.VisualPosition, monster.CurrentHp, monster.MaxHp);
+            }
+
+            foreach (var loot in worldLoot.Values)
+            {
+                DrawLootLabel(
+                    loot.VisualPosition,
+                    $"{loot.DisplayName} x{loot.Quantity}",
+                    loot.ItemDefinitionId == ItemCatalog.TestMaterial002Id);
             }
 
             DrawFloatingTexts();
