@@ -1,0 +1,39 @@
+# Phase 002 handoff
+
+SAN approved the project foundation in Prompt 002. Review before Phase 003.
+Design and development history live in [Game Design Record](https://docs.google.com/document/d/1IhXJKNHqxPAYbkV5zEAjlqdAKNo3burfPdZ_UGjmbzI/edit) and [Development Log](https://docs.google.com/document/d/1FaEaqsChwtKX-BPQXo9nThQQOGTD8Y227-crwfSWOTY/edit).
+
+## Windows workstation
+
+- Unity Hub 4.0.3.65535 and Unity CLI 1.3.0. Editor 6000.7.0f1 (ea2b73bb28cf) installed with Unity CLI at D:\Unity\Editors\6000.7.0f1\6000.7.0f1\Editor\Unity.exe. Open by path if Hub has not indexed the custom location.
+- URP blank 3D template 17.3.2 from the Editor, Universal Render Pipeline 17.7.0.
+- CoplayDev com.coplaydev.unity-mcp v10.3.0, locked Git commit aa5fc638d623f56178d50329d9ad8c541a57fe66. Python server mcpforunityserver 10.3.0 via uvx. Local Codex registration unityMCP.
+- Python 3.11.9, Git 2.56.1.windows.2, VS Code 1.134.0, .NET SDK 10.0.400 (win-x64).
+- Astral uv and uvx 0.13.15 in D:\Unity\Foundation002\uv. Official Windows x64 ZIP SHA256 acd56d3aa1f34368c52f7f5d3230abdf3e17f43247c396c0096821f5219b5c6c.
+- Use the PowerShell environment in README.md. The project script saves the previous PATH in the same process. Server, Shared, Tests and AssetsSource are placeholders.
+
+## Reproduce the development build
+
+Close this project in the interactive Editor first. From the project root in PowerShell:
+
+    . .\Tools\Enter-Development.ps1
+    $editor = 'D:\Unity\Editors\6000.7.0f1\6000.7.0f1\Editor\Unity.exe'
+    & $editor -batchmode -quit -projectPath "$PWD\Client" -buildTarget Win64 -executeMethod FoundationBuild.Windows -logFile "$PWD\Builds\build.log" | Out-Host
+
+Target: Builds/Client/Eternal.exe. The empty scene intentionally contains no camera or gameplay.
+
+## Validation on 2026-12-13
+
+Unity Personal active. The first build guard checked only the default graphics asset. The template selects PC_RPAsset through the Windows quality level, so the corrected guard checks the active pipeline. The next build succeeded with zero reported errors and warnings. Bootstrap is scene 0, empty and saved.
+
+The x64 development player launched on Direct3D 12 / RTX 3070 Ti and shut down on WM_CLOSE. SHA256 of the tested EXE: 729E4487C655A72B64E6C69E5BBACC3B61FC2B672497017D4F0B624D585EB3AB. Local logs are in D:\Unity\Foundation002 outside Git. The player logged a D3D12 info queue query failure before initializing graphics and input.
+
+MCP over HTTP on 127.0.0.1:8080 returned 29 tools and one Unity instance. Project info confirmed Client / StandaloneWindows64. manage_scene get_active returned Bootstrap, rootCount 0, isDirty false. read_console get filtered to error returned 0 entries. The current Codex session used direct MCP JSON-RPC. Verify native tool discovery in a fresh Codex session. If the foreground server ends, use the README command. With the project closed, the optional Editor argument -executeMethod FoundationSession.Connect opens Bootstrap and connects to an already running local server.
+
+Local Git main has no remote. Author identity was unavailable when preparing the initial commit. Confirm SAN's Git name and email locally before committing.
+
+## Prompt 003 — Phase 002 closure, 2026-12-13
+
+SAN supplied the repository-local Git identity. Checked 84 initial paths and contents, ignore rules and the player SHA-256 against the launch record above. Both Unity credential fields flagged by the initial pattern were empty. No remote configured.
+A fresh Codex 0.177.4 app-server returned unityMCP with 48 tools including manage_scene and read_console via mcpServerStatus/list. The existing Desktop thread still has its original tool inventory. The previous live HTTP QA returned Bootstrap and zero Console errors.
+The root commit on main records this foundation. Resolve its SHA with git rev-list --max-parents=0 main. Protocol approval is required before networking implementation.
