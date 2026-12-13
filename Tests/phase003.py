@@ -13,7 +13,7 @@ flags = subprocess.CREATE_NO_WINDOW
 with socket.socket() as probe:
     probe.bind(address)
 with log.open("w") as out:
-    proc = subprocess.Popen([server], stdin=subprocess.PIPE, stdout=out,
+    proc = subprocess.Popen([server, "--db", str(root / "test-phase003.db")], stdin=subprocess.PIPE, stdout=out,
                             stderr=subprocess.STDOUT, creationflags=flags)
 players = []
 try:

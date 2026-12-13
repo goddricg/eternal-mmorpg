@@ -143,7 +143,7 @@ with socket.socket() as probe:
 
 with log.open("w") as out:
     server = subprocess.Popen(
-        [server_exe],
+        [server_exe, "--allow-legacy-unauth", "--db", str(root / "test-phase005.db")],
         stdin=subprocess.PIPE,
         stdout=out,
         stderr=subprocess.STDOUT,

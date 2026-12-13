@@ -10,7 +10,7 @@ log = root / "world-server.log"
 with socket.socket() as check:
     check.bind(addr)
 with log.open("w") as out:
-    server = subprocess.Popen([root / "Server/EternalServer.exe"], stdin=subprocess.PIPE,
+    server = subprocess.Popen([root / "Server/EternalServer.exe", "--allow-legacy-unauth", "--db", str(root / "test-phase004.db")], stdin=subprocess.PIPE,
                               stdout=out, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
 players = []
 try:
