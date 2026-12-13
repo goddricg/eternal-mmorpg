@@ -105,6 +105,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private readonly Dictionary<string, WorldLootSnapshot> stagedLoot = new Dictionary<string, WorldLootSnapshot>(StringComparer.Ordinal);
     private readonly Dictionary<string, long> dismissedLootSeq = new Dictionary<string, long>(StringComparer.Ordinal);
     private int observedLootSpawns;
+    private int observedLootPublics;
     private int observedLootDespawns;
     private int maxObservedLootCount;
 
@@ -523,6 +524,10 @@ public sealed class PrototypeWorld : MonoBehaviour
                     HandleLootSpawn(evt.Loot);
                     break;
 
+                case NetworkEventKind.LootPublic:
+                    HandleLootPublic(evt.LootPublic);
+                    break;
+
                 case NetworkEventKind.LootDespawn:
                     HandleLootDespawn(evt.LootDespawn);
                     break;
@@ -799,7 +804,7 @@ public sealed class PrototypeWorld : MonoBehaviour
 
         if (worldLoot.TryGetValue(snapshot.LootId, out var existing))
         {
-            existing.RefreshSeq(snapshot.EventSeq);
+            existing.ApplySnapshotTiming(snapshot);
             return;
         }
 
@@ -817,14 +822,30 @@ public sealed class PrototypeWorld : MonoBehaviour
 
         if (showPopup)
         {
+            bool isOurs = string.Equals(snapshot.OwnerCharacterId, localCharacterId, StringComparison.OrdinalIgnoreCase);
             Color popupColor = snapshot.ItemDefinitionId == ItemCatalog.TestMaterial002Id
                 ? new Color(1f, 0.85f, 0.30f)
                 : new Color(0.55f, 0.94f, 1f);
-            SpawnFloatingText(viewItem.GroundPosition, $"Drop: {snapshot.DisplayName} x{snapshot.Quantity}", popupColor);
+            string ownerNote = isOurs ? "Yours" : snapshot.OwnerName;
+            SpawnFloatingText(viewItem.GroundPosition, $"Drop: {snapshot.DisplayName} x{snapshot.Quantity} ({ownerNote})", popupColor);
         }
 
         if (logEvent)
-            Debug.Log($"LOOT_SPAWN id={snapshot.LootId} item={snapshot.ItemDefinitionId} qty={snapshot.Quantity} map={snapshot.MapId} remMs={snapshot.RemainingMs} loot={worldLoot.Count}");
+            Debug.Log($"LOOT_SPAWN id={snapshot.LootId} item={snapshot.ItemDefinitionId} qty={snapshot.Quantity} owner={snapshot.OwnerName} pub={(snapshot.IsPublic ? 1 : 0)} protMs={snapshot.ProtectRemainingMs} remMs={snapshot.RemainingMs} map={snapshot.MapId} loot={worldLoot.Count}");
+    }
+
+    private void HandleLootPublic(WorldLootPublicNotice notice)
+    {
+        if (map == null || notice.MapId != map.Id) return;
+        if (dismissedLootSeq.TryGetValue(notice.LootId, out long dismissedSeq) && notice.EventSeq <= dismissedSeq)
+            return;
+        if (worldLoot.TryGetValue(notice.LootId, out var viewItem))
+        {
+            viewItem.MarkPublic(notice.RemainingMs, notice.EventSeq);
+            observedLootPublics++;
+            SpawnFloatingText(viewItem.GroundPosition, $"Public: {viewItem.DisplayName} x{viewItem.Quantity}", new Color(0.48f, 1f, 0.56f));
+            Debug.Log($"LOOT_PUBLIC id={notice.LootId} item={viewItem.ItemDefinitionId} remMs={notice.RemainingMs} map={notice.MapId}");
+        }
     }
 
     private void HandleLootDespawn(WorldLootDespawnNotice notice)
@@ -1143,7 +1164,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             monster.TickVisual(Time.deltaTime, view, monsterFrontPalettes[monster.PaletteIndex], monsterBackPalettes[monster.PaletteIndex]);
 
         foreach (var loot in worldLoot.Values)
-            loot.TickVisual(Time.deltaTime, view);
+            loot.TickVisual(Time.deltaTime, view, localCharacterId);
 
         if (localTargetMonsterId > 0 && monsters.TryGetValue(localTargetMonsterId, out var trackedTarget) && !trackedTarget.IsDead)
         {
@@ -1666,6 +1687,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     private int lootStage;
     private float lootStageTime;
     private int lootTargetId;
+    private int observerSawProtectedLoot;
+    private int observerSawPublicLoot;
     private void ExerciseLootTest()
     {
         switch (lootStage)
@@ -1698,8 +1721,14 @@ public sealed class PrototypeWorld : MonoBehaviour
                 if (map == null || map.Id != "Map_B") return;
                 if (authTestMode == "observer")
                 {
-                    if (observedDeathEvents >= 1)
+                    // Observer in Map_B MUST see owner's ground loot immediately in protected state!
+                    foreach (var lv in worldLoot.Values)
                     {
+                        if (!lv.IsPublic) observerSawProtectedLoot++;
+                    }
+                    if (worldLoot.Count > 0 && observerSawProtectedLoot > 0)
+                    {
+                        Debug.Log($"LOOT_TEST OBSERVER_SAW_PROTECTED loot={worldLoot.Count} lootSprites={CountLootSprites()}");
                         lootStageTime = Time.time;
                         lootStage = 5;
                     }
@@ -1725,10 +1754,12 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 5:
                 if (authTestMode == "observer")
                 {
-                    // Observe Map_B for 1.5s after owner's kill: observer must see ZERO owner-only loot sprites.
-                    if (Time.time - lootStageTime >= 1.5f)
+                    // Verify observer ALSO witnesses protection -> PUBLIC transition and then EXPIRED despawn -> 0 sprites!
+                    if (observedLootPublics > 0)
+                        observerSawPublicLoot = observedLootPublics;
+                    if (observerSawPublicLoot > 0 && observedLootDespawns >= observedLootSpawns && worldLoot.Count == 0 && CountLootSprites() == 0)
                     {
-                        Debug.Log($"LOOT_TEST PASS role=observer deaths={observedDeathEvents} maxLoot={maxObservedLootCount} currentLoot={worldLoot.Count} lootSprites={CountLootSprites()}");
+                        Debug.Log($"LOOT_TEST PASS role=observer deaths={observedDeathEvents} maxLoot={maxObservedLootCount} publics={observerSawPublicLoot} despawns={observedLootDespawns} currentLoot={worldLoot.Count} lootSprites={CountLootSprites()}");
                         lootStage = 7;
                         Application.Quit();
                     }
@@ -1761,10 +1792,10 @@ public sealed class PrototypeWorld : MonoBehaviour
                 break;
 
             case 6:
-                // Wait for server-authoritative expiration despawn (LDESPAWN) -> 0 sprites remaining.
-                if (observedLootDespawns >= observedLootSpawns && worldLoot.Count == 0 && CountLootSprites() == 0)
+                // Wait for public unlock (LPUBLIC) and expiration despawn (LDESPAWN) -> 0 sprites remaining.
+                if (observedLootPublics > 0 && observedLootDespawns >= observedLootSpawns && worldLoot.Count == 0 && CountLootSprites() == 0)
                 {
-                    Debug.Log($"LOOT_TEST PASS role=owner spawned={observedLootSpawns} despawned={observedLootDespawns} remainingLoot={worldLoot.Count} lootSprites={CountLootSprites()}");
+                    Debug.Log($"LOOT_TEST PASS role=owner spawned={observedLootSpawns} publics={observedLootPublics} despawned={observedLootDespawns} remainingLoot={worldLoot.Count} lootSprites={CountLootSprites()}");
                     lootStage = 7;
                     Application.Quit();
                 }
@@ -1799,13 +1830,13 @@ public sealed class PrototypeWorld : MonoBehaviour
         GUI.Box(new Rect(screen.x - width * 0.5f, Screen.height - screen.y - 22f, width, 22f), text);
     }
 
-    private void DrawLootLabel(Vector3 worldPos, string text, bool rare)
+    private void DrawLootLabel(Vector3 worldPos, string text, Color labelColor)
     {
         var screen = view.WorldToScreenPoint(worldPos + Vector3.up * 0.85f);
         if (screen.z <= 0f) return;
-        float width = Mathf.Max(84f, text.Length * 7.6f + 14f);
+        float width = Mathf.Max(110f, text.Length * 7.6f + 16f);
         Color prev = GUI.contentColor;
-        GUI.contentColor = rare ? new Color(1f, 0.88f, 0.35f) : new Color(0.65f, 0.96f, 1f);
+        GUI.contentColor = labelColor;
         GUI.Box(new Rect(screen.x - width * 0.5f, Screen.height - screen.y - 20f, width, 20f), text);
         GUI.contentColor = prev;
     }
@@ -1956,10 +1987,27 @@ public sealed class PrototypeWorld : MonoBehaviour
 
             foreach (var loot in worldLoot.Values)
             {
-                DrawLootLabel(
-                    loot.VisualPosition,
-                    $"{loot.DisplayName} x{loot.Quantity}",
-                    loot.ItemDefinitionId == ItemCatalog.TestMaterial002Id);
+                bool isOurs = string.Equals(loot.OwnerCharacterId, localCharacterId, StringComparison.OrdinalIgnoreCase);
+                string tag;
+                Color labelColor;
+                if (loot.IsPublic)
+                {
+                    tag = $"[PUBLIC {loot.RemainingTotalSecondsCeil}s]";
+                    labelColor = new Color(0.48f, 1f, 0.58f);
+                }
+                else if (isOurs)
+                {
+                    tag = $"[Yours {loot.RemainingProtectSecondsCeil}s]";
+                    labelColor = loot.ItemDefinitionId == ItemCatalog.TestMaterial002Id
+                        ? new Color(1f, 0.88f, 0.35f)
+                        : new Color(0.60f, 0.96f, 1f);
+                }
+                else
+                {
+                    tag = $"[Owner: {loot.OwnerName} {loot.RemainingProtectSecondsCeil}s]";
+                    labelColor = new Color(0.95f, 0.72f, 0.45f);
+                }
+                DrawLootLabel(loot.VisualPosition, $"{loot.DisplayName} x{loot.Quantity} {tag}", labelColor);
             }
 
             DrawFloatingTexts();

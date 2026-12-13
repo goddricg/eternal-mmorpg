@@ -25,6 +25,7 @@ internal interface IPersistenceStore
     IReadOnlyDictionary<Guid, RewardResult> CommitShares(KillReward reward, IReadOnlyList<DamageCredit> credits);
     KillSettlementResult CommitKillSettlement(KillReward reward, IReadOnlyList<DamageCredit> credits, LootRollPlan? lootPlan);
     IReadOnlyList<WorldLootRecord> LoadActiveWorldLoot(DateTime utcNow);
+    int MarkWorldLootPublic(IReadOnlyList<Guid> lootIds);
     int MarkWorldLootExpired(IReadOnlyList<Guid> lootIds);
     void BackupTo(string destinationPath);
     void Checkpoint();

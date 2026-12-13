@@ -97,7 +97,7 @@ namespace Eternal.Shared
 
         private static bool IsValidBaseStat(int value) => value >= BaseStats.MinValue && value <= BaseStats.MaxValue;
 
-        internal static bool IsSafeWireToken(string token)
+        public static bool IsSafeWireToken(string token)
         {
             if (string.IsNullOrEmpty(token) || token.Length > 32) return false;
             for (int i = 0; i < token.Length; i++)

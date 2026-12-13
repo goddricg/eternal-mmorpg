@@ -7,7 +7,7 @@ namespace Eternal.Server.Persistence;
 // SQLite (WAL mode) implementation of IPersistenceStore per ADR-002 and ADR-003.
 internal sealed partial class SqlitePersistenceStore : IPersistenceStore
 {
-    public const int LatestSchemaVersion = 5;
+    public const int LatestSchemaVersion = 6;
 
     private readonly object dbLock = new();
     private readonly Dictionary<Guid, long> committedVitals = new();
@@ -229,6 +229,22 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                         INSERT INTO schema_migrations VALUES(5,'Durable loot outcomes and world loot',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
                         """);
                     current = 5;
+                }
+
+                if (current < 6)
+                {
+                    ExecuteNonQuery(conn, tx, """
+                        ALTER TABLE world_loot ADD COLUMN owner_name TEXT NOT NULL DEFAULT '';
+                        ALTER TABLE world_loot ADD COLUMN protected_until_utc TEXT NULL;
+                        ALTER TABLE world_loot ADD COLUMN access_state TEXT NOT NULL DEFAULT 'PROTECTED';
+                        UPDATE world_loot SET protected_until_utc = expires_utc WHERE protected_until_utc IS NULL;
+                        UPDATE world_loot
+                        SET owner_name = COALESCE((SELECT name FROM characters WHERE characters.character_id = world_loot.owner_character_id), '')
+                        WHERE owner_name = '';
+                        CREATE INDEX IF NOT EXISTS idx_world_loot_active_map ON world_loot(state, map_id);
+                        INSERT INTO schema_migrations VALUES(6,'Ground loot map-wide visibility, 30s owner protection, and 45s expiration',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+                        """);
+                    current = 6;
                 }
 
                 tx.Commit();

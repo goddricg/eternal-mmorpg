@@ -169,10 +169,22 @@ class CombatClient:
             item = {
                 "id": p[1], "item": p[2], "name": p[3], "qty": int(p[4]),
                 "map": p[5], "x": float(p[6]), "z": float(p[7]),
-                "remaining_ms": int(p[8]), "seq": int(p[9]),
+                "owner_id": p[8], "owner_name": p[9],
+                "is_public": p[10] == "1",
+                "protect_ms": int(p[11]), "remaining_ms": int(p[12]),
+                "seq": int(p[13]),
             }
             self.loot_spawn_events.append(item)
             (self.staged_loot if self.in_snap else self.loot)[item["id"]] = item
+        elif cmd == "LPUBLIC":
+            evt = {"id": p[1], "map": p[2], "remaining_ms": int(p[3]), "seq": int(p[4])}
+            self.loot_public_events = getattr(self, "loot_public_events", [])
+            self.loot_public_events.append(evt)
+            target_dict = self.staged_loot if self.in_snap else self.loot
+            if evt["id"] in target_dict:
+                target_dict[evt["id"]]["is_public"] = True
+                target_dict[evt["id"]]["protect_ms"] = 0
+                target_dict[evt["id"]]["remaining_ms"] = evt["remaining_ms"]
         elif cmd == "LDESPAWN":
             evt = {"id": p[1], "map": p[2], "reason": p[3], "seq": int(p[4])}
             self.loot_despawn_events.append(evt)

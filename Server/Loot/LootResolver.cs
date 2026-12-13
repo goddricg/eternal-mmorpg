@@ -10,7 +10,9 @@ internal sealed class LootOptions
 {
     // Null in production (uses cryptographic RNG); set via --loot-seed only for deterministic tests.
     public int? Seed { get; set; }
-    // Default 60 seconds per SAN-approved Phase 007-E rules; overridable via --loot-lifetime-ms for fast QA.
+    // SAN-approved 2026-12-14 rules: 45s total ground lifetime, first 30s owner-only protection,
+    // remaining 31-45s (15s) open to all players in the same map; overridable for fast QA.
+    public int ProtectionMs { get; set; } = LootProtocol.DefaultProtectionMs;
     public int LifetimeMs { get; set; } = LootProtocol.DefaultLifetimeMs;
 }
 
@@ -22,8 +24,10 @@ internal sealed class LootResolver
 {
     private readonly object rngLock = new();
     private readonly Random? deterministicRng;
+    private readonly int protectionMs;
     private readonly int lifetimeMs;
 
+    public int ProtectionMs => protectionMs;
     public int LifetimeMs => lifetimeMs;
     public bool IsDeterministicSeeded => deterministicRng != null;
 
@@ -33,12 +37,15 @@ internal sealed class LootResolver
         var opts = options ?? new LootOptions();
         if (opts.LifetimeMs <= 0)
             throw new ArgumentOutOfRangeException(nameof(options), "Loot lifetime must be positive.");
+        if (opts.ProtectionMs < 0 || opts.ProtectionMs > opts.LifetimeMs)
+            throw new ArgumentOutOfRangeException(nameof(options), "Loot protection window must be in [0, LifetimeMs].");
+        protectionMs = opts.ProtectionMs;
         lifetimeMs = opts.LifetimeMs;
         if (opts.Seed.HasValue)
             deterministicRng = new Random(opts.Seed.Value);
     }
 
-    // Ownership rule (SAN approved 2026-12-13):
+    // Ownership rule (SAN approved):
     // Highest total Effective Damage against this monster spawn; tie-break by first-hit insertion order.
     public static (Guid AccountId, Guid CharacterId) SelectLootOwner(IReadOnlyList<DamageCredit> credits)
     {
@@ -92,10 +99,12 @@ internal sealed class LootResolver
         return drops;
     }
 
-    // Resolves a single immutable LootRollPlan (pre-assigned LootIds & expiration) so persistence retries never re-roll.
+    // Resolves a single immutable LootRollPlan (pre-assigned LootIds, protection deadline & total expiration)
+    // so persistence retries never re-roll or alter timers.
     public LootRollPlan CreateRollPlan(
         LootTable table,
         IReadOnlyList<DamageCredit> credits,
+        string ownerNameFallback,
         Map map,
         Vector2 monsterPosition,
         DateTime utcNow,
@@ -103,6 +112,7 @@ internal sealed class LootResolver
     {
         long startTs = Stopwatch.GetTimestamp();
         DateTime createdUtc = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
+        DateTime protectedUntilUtc = createdUtc.AddMilliseconds(protectionMs);
         DateTime expiresUtc = createdUtc.AddMilliseconds(lifetimeMs);
 
         var (ownerAccountId, ownerCharacterId) = SelectLootOwner(credits);
@@ -122,14 +132,17 @@ internal sealed class LootResolver
                 dropPos.Y));
         }
 
+        string ownerName = MonsterDefinition.IsSafeWireToken(ownerNameFallback) ? ownerNameFallback : "Traveler";
         resolutionMs = Stopwatch.GetElapsedTime(startTs).TotalMilliseconds;
         return new LootRollPlan(
             ownerAccountId,
             ownerCharacterId,
+            ownerName,
             map.Id,
             safeOrigin.X,
             safeOrigin.Y,
             createdUtc,
+            protectedUntilUtc,
             expiresUtc,
             items);
     }

@@ -155,25 +155,34 @@ internal sealed partial class SqlitePersistenceStore
                     lootRecorded = true;
                     string ownerCharStr = lootPlan.OwnerCharacterId.ToString("N");
                     string ownerAcctStr = lootPlan.OwnerAccountId.ToString("N");
+                    string canonicalOwnerName;
 
                     using (var ownerCheck = conn.CreateCommand())
                     {
                         ownerCheck.Transaction = tx;
-                        ownerCheck.CommandText = "SELECT 1 FROM characters WHERE character_id=$cid AND account_id=$aid";
+                        ownerCheck.CommandText = "SELECT name FROM characters WHERE character_id=$cid AND account_id=$aid";
                         ownerCheck.Parameters.AddWithValue("$cid", ownerCharStr);
                         ownerCheck.Parameters.AddWithValue("$aid", ownerAcctStr);
-                        if (ownerCheck.ExecuteScalar() == null)
+                        object? rawName = ownerCheck.ExecuteScalar();
+                        if (rawName is not string dbName || string.IsNullOrEmpty(dbName))
                             throw new PersistenceException("Loot ownership mismatch");
+                        canonicalOwnerName = dbName;
                     }
 
                     DateTime createdUtc = lootPlan.CreatedUtc.Kind == DateTimeKind.Utc
                         ? lootPlan.CreatedUtc
                         : lootPlan.CreatedUtc.ToUniversalTime();
+                    DateTime protectedUntilUtc = lootPlan.ProtectedUntilUtc.Kind == DateTimeKind.Utc
+                        ? lootPlan.ProtectedUntilUtc
+                        : lootPlan.ProtectedUntilUtc.ToUniversalTime();
                     DateTime expiresUtc = lootPlan.ExpiresUtc.Kind == DateTimeKind.Utc
                         ? lootPlan.ExpiresUtc
                         : lootPlan.ExpiresUtc.ToUniversalTime();
+                    bool initiallyPublic = protectedUntilUtc <= createdUtc;
                     string createdIso = createdUtc.ToString("O", CultureInfo.InvariantCulture);
+                    string protectedIso = protectedUntilUtc.ToString("O", CultureInfo.InvariantCulture);
                     string expiresIso = expiresUtc.ToString("O", CultureInfo.InvariantCulture);
+                    string accessState = initiallyPublic ? "PUBLIC" : "PROTECTED";
 
                     using (var outcomeCmd = conn.CreateCommand())
                     {
@@ -205,7 +214,6 @@ internal sealed partial class SqlitePersistenceStore
 
                     if (lootDuplicate)
                     {
-                        // Verify identity matches and read back the ORIGINAL committed loot items (never re-roll).
                         using (var verifyCmd = conn.CreateCommand())
                         {
                             verifyCmd.Transaction = tx;
@@ -228,8 +236,9 @@ internal sealed partial class SqlitePersistenceStore
                         using var readLoot = conn.CreateCommand();
                         readLoot.Transaction = tx;
                         readLoot.CommandText = """
-                            SELECT loot_id, run_id, outcome_id, entry_index, owner_character_id,
-                                   item_definition_id, quantity, map_id, pos_x, pos_z, created_utc, expires_utc
+                            SELECT loot_id, run_id, outcome_id, entry_index, owner_character_id, owner_name,
+                                   item_definition_id, quantity, map_id, pos_x, pos_z,
+                                   created_utc, protected_until_utc, expires_utc, access_state
                             FROM world_loot
                             WHERE run_id=$run AND outcome_id=$event
                             ORDER BY entry_index ASC
@@ -246,30 +255,37 @@ internal sealed partial class SqlitePersistenceStore
                         insLoot.Transaction = tx;
                         insLoot.CommandText = """
                             INSERT INTO world_loot(
-                                loot_id, run_id, outcome_id, entry_index, owner_character_id,
-                                item_definition_id, quantity, map_id, pos_x, pos_z, state, created_utc, expires_utc
+                                loot_id, run_id, outcome_id, entry_index, owner_character_id, owner_name,
+                                item_definition_id, quantity, map_id, pos_x, pos_z, state,
+                                created_utc, protected_until_utc, expires_utc, access_state
                             )
-                            VALUES($lid, $run, $event, $idx, $lchar, $item, $qty, $map, $x, $z, 'ACTIVE', $created, $expires)
+                            VALUES($lid, $run, $event, $idx, $lchar, $lname, $item, $qty, $map, $x, $z, 'ACTIVE', $created, $prot, $expires, $access)
                             """;
                         var pLid = insLoot.Parameters.Add("$lid", SqliteType.Text);
                         var pRun = insLoot.Parameters.Add("$run", SqliteType.Text);
                         var pEvt = insLoot.Parameters.Add("$event", SqliteType.Integer);
                         var pIdx = insLoot.Parameters.Add("$idx", SqliteType.Integer);
                         var pChar = insLoot.Parameters.Add("$lchar", SqliteType.Text);
+                        var pName = insLoot.Parameters.Add("$lname", SqliteType.Text);
                         var pItem = insLoot.Parameters.Add("$item", SqliteType.Text);
                         var pQty = insLoot.Parameters.Add("$qty", SqliteType.Integer);
                         var pMap = insLoot.Parameters.Add("$map", SqliteType.Text);
                         var pX = insLoot.Parameters.Add("$x", SqliteType.Real);
                         var pZ = insLoot.Parameters.Add("$z", SqliteType.Real);
                         var pCreated = insLoot.Parameters.Add("$created", SqliteType.Text);
+                        var pProt = insLoot.Parameters.Add("$prot", SqliteType.Text);
                         var pExpires = insLoot.Parameters.Add("$expires", SqliteType.Text);
+                        var pAccess = insLoot.Parameters.Add("$access", SqliteType.Text);
 
                         pRun.Value = runStr;
                         pEvt.Value = reward.Outcome;
                         pChar.Value = ownerCharStr;
+                        pName.Value = canonicalOwnerName;
                         pMap.Value = lootPlan.MapId;
                         pCreated.Value = createdIso;
+                        pProt.Value = protectedIso;
                         pExpires.Value = expiresIso;
+                        pAccess.Value = accessState;
 
                         for (int i = 0; i < lootPlan.Items.Count; i++)
                         {
@@ -288,13 +304,16 @@ internal sealed partial class SqlitePersistenceStore
                                 reward.Outcome,
                                 item.EntryIndex,
                                 lootPlan.OwnerCharacterId,
+                                canonicalOwnerName,
                                 item.ItemDefinitionId,
                                 item.Quantity,
                                 lootPlan.MapId,
                                 item.PosX,
                                 item.PosZ,
                                 createdUtc,
-                                expiresUtc));
+                                protectedUntilUtc,
+                                expiresUtc,
+                                initiallyPublic));
                         }
                     }
                 }
@@ -322,13 +341,15 @@ internal sealed partial class SqlitePersistenceStore
 
                 var active = new List<WorldLootRecord>();
                 var expiredIds = new List<string>();
+                var newlyPublicIds = new List<string>();
 
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.Transaction = tx;
                     cmd.CommandText = """
-                        SELECT loot_id, run_id, outcome_id, entry_index, owner_character_id,
-                               item_definition_id, quantity, map_id, pos_x, pos_z, created_utc, expires_utc
+                        SELECT loot_id, run_id, outcome_id, entry_index, owner_character_id, owner_name,
+                               item_definition_id, quantity, map_id, pos_x, pos_z,
+                               created_utc, protected_until_utc, expires_utc, access_state
                         FROM world_loot
                         WHERE state = 'ACTIVE'
                         ORDER BY created_utc ASC, entry_index ASC
@@ -346,7 +367,10 @@ internal sealed partial class SqlitePersistenceStore
                         }
                         else
                         {
-                            active.Add(rec);
+                            bool isPublic = rec.IsPublic || rec.ProtectedUntilUtc <= nowUtc;
+                            if (!rec.IsPublic && isPublic)
+                                newlyPublicIds.Add(rec.LootId.ToString("N"));
+                            active.Add(isPublic == rec.IsPublic ? rec : rec with { IsPublic = true });
                         }
                     }
                 }
@@ -364,6 +388,19 @@ internal sealed partial class SqlitePersistenceStore
                     }
                 }
 
+                if (newlyPublicIds.Count > 0)
+                {
+                    using var pubCmd = conn.CreateCommand();
+                    pubCmd.Transaction = tx;
+                    pubCmd.CommandText = "UPDATE world_loot SET access_state = 'PUBLIC' WHERE loot_id = $id AND state = 'ACTIVE'";
+                    var pId = pubCmd.Parameters.Add("$id", SqliteType.Text);
+                    for (int i = 0; i < newlyPublicIds.Count; i++)
+                    {
+                        pId.Value = newlyPublicIds[i];
+                        pubCmd.ExecuteNonQuery();
+                    }
+                }
+
                 tx.Commit();
                 return active;
             }
@@ -371,6 +408,35 @@ internal sealed partial class SqlitePersistenceStore
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or FormatException)
             {
                 throw new PersistenceException($"LoadActiveWorldLoot failed: {ex.Message}", inner: ex);
+            }
+        }
+    }
+
+    public int MarkWorldLootPublic(IReadOnlyList<Guid> lootIds)
+    {
+        if (lootIds.Count == 0) return 0;
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                int updated = 0;
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE world_loot SET access_state = 'PUBLIC' WHERE loot_id = $id AND state = 'ACTIVE'";
+                var pId = cmd.Parameters.Add("$id", SqliteType.Text);
+                for (int i = 0; i < lootIds.Count; i++)
+                {
+                    pId.Value = lootIds[i].ToString("N");
+                    updated += cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+                return updated;
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                throw new PersistenceException($"MarkWorldLootPublic failed: {ex.Message}", inner: ex);
             }
         }
     }
@@ -413,8 +479,8 @@ internal sealed partial class SqlitePersistenceStore
         if (!WorldProtocol.IsFinite(plan.OriginX) || !WorldProtocol.IsFinite(plan.OriginZ) ||
             !map.Contains(new Vector2(plan.OriginX, plan.OriginZ)))
             throw new PersistenceException("Invalid loot origin coordinates");
-        if (plan.ExpiresUtc < plan.CreatedUtc)
-            throw new PersistenceException("Invalid loot expiration window");
+        if (plan.ProtectedUntilUtc < plan.CreatedUtc || plan.ExpiresUtc < plan.ProtectedUntilUtc)
+            throw new PersistenceException("Invalid loot protection/expiration window");
         if (plan.Items == null)
             throw new PersistenceException("Invalid loot item list");
 
@@ -439,20 +505,27 @@ internal sealed partial class SqlitePersistenceStore
 
     private static WorldLootRecord ReadWorldLoot(SqliteDataReader r)
     {
-        DateTime created = DateTime.Parse(r.GetString(10), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-        DateTime expires = DateTime.Parse(r.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        DateTime created = DateTime.Parse(r.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        string rawProt = r.IsDBNull(12) ? r.GetString(13) : r.GetString(12);
+        DateTime protectedUntil = DateTime.Parse(rawProt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        DateTime expires = DateTime.Parse(r.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        string ownerName = string.IsNullOrEmpty(r.GetString(5)) ? "Traveler" : r.GetString(5);
+        bool isPublic = string.Equals(r.GetString(14), "PUBLIC", StringComparison.Ordinal);
         return new WorldLootRecord(
             Guid.ParseExact(r.GetString(0), "N"),
             Guid.ParseExact(r.GetString(1), "N"),
             r.GetInt64(2),
             r.GetInt32(3),
             Guid.ParseExact(r.GetString(4), "N"),
-            r.GetString(5),
-            r.GetInt32(6),
-            r.GetString(7),
-            (float)r.GetDouble(8),
+            ownerName,
+            r.GetString(6),
+            r.GetInt32(7),
+            r.GetString(8),
             (float)r.GetDouble(9),
+            (float)r.GetDouble(10),
             created.Kind == DateTimeKind.Utc ? created : created.ToUniversalTime(),
-            expires.Kind == DateTimeKind.Utc ? expires : expires.ToUniversalTime());
+            protectedUntil.Kind == DateTimeKind.Utc ? protectedUntil : protectedUntil.ToUniversalTime(),
+            expires.Kind == DateTimeKind.Utc ? expires : expires.ToUniversalTime(),
+            isPublic);
     }
 }

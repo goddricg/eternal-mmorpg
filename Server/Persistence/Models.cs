@@ -43,10 +43,12 @@ internal sealed record LootRollItem(
 internal sealed record LootRollPlan(
     Guid OwnerAccountId,
     Guid OwnerCharacterId,
+    string OwnerName,
     string MapId,
     float OriginX,
     float OriginZ,
     DateTime CreatedUtc,
+    DateTime ProtectedUntilUtc,
     DateTime ExpiresUtc,
     IReadOnlyList<LootRollItem> Items);
 
@@ -56,13 +58,16 @@ internal sealed record WorldLootRecord(
     long OutcomeId,
     int EntryIndex,
     Guid OwnerCharacterId,
+    string OwnerName,
     string ItemDefinitionId,
     int Quantity,
     string MapId,
     float PosX,
     float PosZ,
     DateTime CreatedUtc,
-    DateTime ExpiresUtc);
+    DateTime ProtectedUntilUtc,
+    DateTime ExpiresUtc,
+    bool IsPublic);
 
 internal sealed record KillSettlementResult(
     IReadOnlyDictionary<Guid, RewardResult> Rewards,

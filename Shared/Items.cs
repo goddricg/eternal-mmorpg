@@ -281,6 +281,10 @@ namespace Eternal.Shared
         public string MapId { get; }
         public float X { get; }
         public float Z { get; }
+        public string OwnerCharacterId { get; }
+        public string OwnerName { get; }
+        public bool IsPublic { get; }
+        public int ProtectRemainingMs { get; }
         public int RemainingMs { get; }
         public long EventSeq { get; }
 
@@ -292,6 +296,10 @@ namespace Eternal.Shared
             string mapId,
             float x,
             float z,
+            string ownerCharacterId,
+            string ownerName,
+            bool isPublic,
+            int protectRemainingMs,
             int remainingMs,
             long eventSeq)
         {
@@ -302,6 +310,26 @@ namespace Eternal.Shared
             MapId = mapId;
             X = x;
             Z = z;
+            OwnerCharacterId = ownerCharacterId;
+            OwnerName = ownerName;
+            IsPublic = isPublic;
+            ProtectRemainingMs = protectRemainingMs;
+            RemainingMs = remainingMs;
+            EventSeq = eventSeq;
+        }
+    }
+
+    public sealed class WorldLootPublicNotice
+    {
+        public string LootId { get; }
+        public string MapId { get; }
+        public int RemainingMs { get; }
+        public long EventSeq { get; }
+
+        public WorldLootPublicNotice(string lootId, string mapId, int remainingMs, long eventSeq)
+        {
+            LootId = lootId;
+            MapId = mapId;
             RemainingMs = remainingMs;
             EventSeq = eventSeq;
         }
@@ -324,19 +352,24 @@ namespace Eternal.Shared
     }
 
     // Typed ground-loot network message contracts over existing TCP v1 line protocol (<= 256 ASCII bytes).
-    // Strictly server -> owner client only; no client loot creation or pickup commands are allowed in Phase 007-E.
+    // SAN-approved 2026-12-14 rules: visible to ALL players on the same map; 30s owner protection (highest damage owner),
+    // 31-45s public pickup eligibility, 45s total ground lifetime before EXPIRED despawn.
+    // No client loot creation or inventory pickup commands are allowed until Phase 007-F.
     public static class LootProtocol
     {
-        public const int DefaultLifetimeSeconds = 60;
+        public const int DefaultProtectionSeconds = 30;
+        public const int DefaultProtectionMs = DefaultProtectionSeconds * 1000;
+        public const int DefaultLifetimeSeconds = 45;
         public const int DefaultLifetimeMs = DefaultLifetimeSeconds * 1000;
 
         public const string SpawnPrefix = "LSPAWN";
+        public const string PublicPrefix = "LPUBLIC";
         public const string DespawnPrefix = "LDESPAWN";
         public const string ReasonExpired = "EXPIRED";
 
         private static readonly string[] ForbiddenClientVerbs =
         {
-            "LSPAWN", "LDESPAWN",
+            "LSPAWN", "LPUBLIC", "LDESPAWN",
             "SPAWN_LOOT", "DESPAWN_LOOT", "ROLL_LOOT", "CREATE_LOOT",
             "CLAIM_LOOT", "TAKE_LOOT",
             "PICKUP", "PICKUP_LOOT", "LOOT_PICKUP",
@@ -365,10 +398,21 @@ namespace Eternal.Shared
             string mapId,
             float x,
             float z,
+            Guid ownerCharacterId,
+            string ownerName,
+            bool isPublic,
+            int protectRemainingMs,
             int remainingMs,
-            long eventSeq) =>
+            long eventSeq)
+        {
+            string safeOwner = MonsterDefinition.IsSafeWireToken(ownerName) ? ownerName : "Unknown";
+            return FormattableString.Invariant(
+                $"{SpawnPrefix} {lootId:N} {itemDefinitionId} {displayName} {quantity} {mapId} {x:F4} {z:F4} {ownerCharacterId:N} {safeOwner} {(isPublic ? 1 : 0)} {Math.Max(0, protectRemainingMs)} {Math.Max(0, remainingMs)} {eventSeq}");
+        }
+
+        public static string FormatPublic(Guid lootId, string mapId, int remainingMs, long eventSeq) =>
             FormattableString.Invariant(
-                $"{SpawnPrefix} {lootId:N} {itemDefinitionId} {displayName} {quantity} {mapId} {x:F4} {z:F4} {Math.Max(0, remainingMs)} {eventSeq}");
+                $"{PublicPrefix} {lootId:N} {mapId} {Math.Max(0, remainingMs)} {eventSeq}");
 
         public static string FormatDespawn(Guid lootId, string mapId, string reason, long eventSeq) =>
             FormattableString.Invariant(
@@ -378,7 +422,7 @@ namespace Eternal.Shared
         {
             snapshot = null;
             var p = line.Split(' ');
-            if (p.Length != 10 || p[0] != SpawnPrefix) return false;
+            if (p.Length != 14 || p[0] != SpawnPrefix) return false;
             if (!Guid.TryParseExact(p[1], "N", out _) ||
                 !ItemCatalog.TryGet(p[2], out var def) ||
                 !MonsterDefinition.IsSafeWireToken(p[3]) ||
@@ -386,11 +430,30 @@ namespace Eternal.Shared
                 !Map.All.ContainsKey(p[5]) ||
                 !TryFinite(p[6], out float x) ||
                 !TryFinite(p[7], out float z) ||
-                !TryNonNegInt(p[8], out int remainingMs) ||
-                !TryPositiveLong(p[9], out long seq))
+                !Guid.TryParseExact(p[8], "N", out _) ||
+                !MonsterDefinition.IsSafeWireToken(p[9]) ||
+                !TryBit(p[10], out bool isPublic) ||
+                !TryNonNegInt(p[11], out int protectRemainingMs) ||
+                !TryNonNegInt(p[12], out int remainingMs) ||
+                !TryPositiveLong(p[13], out long seq))
                 return false;
 
-            snapshot = new WorldLootSnapshot(p[1], p[2], p[3], qty, p[5], x, z, remainingMs, seq);
+            snapshot = new WorldLootSnapshot(p[1], p[2], p[3], qty, p[5], x, z, p[8], p[9], isPublic, protectRemainingMs, remainingMs, seq);
+            return true;
+        }
+
+        public static bool TryParsePublic(string line, out WorldLootPublicNotice notice)
+        {
+            notice = null;
+            var p = line.Split(' ');
+            if (p.Length != 5 || p[0] != PublicPrefix) return false;
+            if (!Guid.TryParseExact(p[1], "N", out _) ||
+                !Map.All.ContainsKey(p[2]) ||
+                !TryNonNegInt(p[3], out int remainingMs) ||
+                !TryPositiveLong(p[4], out long seq))
+                return false;
+
+            notice = new WorldLootPublicNotice(p[1], p[2], remainingMs, seq);
             return true;
         }
 
@@ -407,6 +470,14 @@ namespace Eternal.Shared
 
             notice = new WorldLootDespawnNotice(p[1], p[2], p[3], seq);
             return true;
+        }
+
+        private static bool TryBit(string s, out bool v)
+        {
+            if (s == "1") { v = true; return true; }
+            if (s == "0") { v = false; return true; }
+            v = false;
+            return false;
         }
 
         private static bool TryPositiveInt(string s, out int v) =>

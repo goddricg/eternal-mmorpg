@@ -42,6 +42,7 @@ public enum NetworkEventKind
     PlayerRespawn,
     CombatError,
     LootSpawn,
+    LootPublic,
     LootDespawn,
     LegacyPos,
     MoveRejected,
@@ -69,6 +70,7 @@ public sealed class NetworkEvent
     public CombatHpNotice CombatHp { get; }
     public PlayerRespawnNotice PlayerRespawn { get; }
     public WorldLootSnapshot Loot { get; }
+    public WorldLootPublicNotice LootPublic { get; }
     public WorldLootDespawnNotice LootDespawn { get; }
     public string Code { get; }
     public int Count { get; }
@@ -93,6 +95,7 @@ public sealed class NetworkEvent
         CombatHpNotice combatHp = null,
         PlayerRespawnNotice playerRespawn = null,
         WorldLootSnapshot loot = null,
+        WorldLootPublicNotice lootPublic = null,
         WorldLootDespawnNotice lootDespawn = null,
         string code = null,
         int count = 0,
@@ -116,6 +119,7 @@ public sealed class NetworkEvent
         CombatHp = combatHp;
         PlayerRespawn = playerRespawn;
         Loot = loot;
+        LootPublic = lootPublic;
         LootDespawn = lootDespawn;
         Code = code;
         Count = count;
@@ -154,6 +158,7 @@ public sealed class NetworkEvent
     public static NetworkEvent CreatePlayerRespawn(PlayerRespawnNotice notice) => new NetworkEvent(NetworkEventKind.PlayerRespawn, playerRespawn: notice);
     public static NetworkEvent CreateCombatError(string code) => new NetworkEvent(NetworkEventKind.CombatError, code: code);
     public static NetworkEvent CreateLootSpawn(WorldLootSnapshot loot) => new NetworkEvent(NetworkEventKind.LootSpawn, loot: loot);
+    public static NetworkEvent CreateLootPublic(WorldLootPublicNotice notice) => new NetworkEvent(NetworkEventKind.LootPublic, lootPublic: notice);
     public static NetworkEvent CreateLootDespawn(WorldLootDespawnNotice notice) => new NetworkEvent(NetworkEventKind.LootDespawn, lootDespawn: notice);
     public static NetworkEvent CreateLegacyPos(string line) => new NetworkEvent(NetworkEventKind.LegacyPos, code: line);
     public static NetworkEvent CreateMoveRejected() => new NetworkEvent(NetworkEventKind.MoveRejected);
@@ -545,6 +550,11 @@ public sealed class LocalConnection : MonoBehaviour
                 if (LootProtocol.TryParseSpawn(line, out var lootSpawn))
                 {
                     inbox.Enqueue(NetworkEvent.CreateLootSpawn(lootSpawn));
+                    continue;
+                }
+                if (LootProtocol.TryParsePublic(line, out var lootPublic))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateLootPublic(lootPublic));
                     continue;
                 }
                 if (LootProtocol.TryParseDespawn(line, out var lootDespawn))

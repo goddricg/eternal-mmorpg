@@ -158,9 +158,12 @@ For a side build publish the server to Builds/Server-007d-share and set ETERNAL_
 
 ## Phase 007-E — Item & Ground Loot System
 
-Phase 007-E adds static item & loot table definitions (`Shared/Items.cs`: extensible `ItemCategory` with two provisional prototype materials `TestMaterial_001` at 80% qty `1–3` and `TestMaterial_002` at 25% qty `1` on `TestMonster_001_Loot`), server-authoritative `LootResolver` & `WorldLootManager` (`Server/Loot/*`), additive SQLite WAL Schema Migration `v4 → v5` (`loot_outcomes` + `world_loot`), single-transaction atomic EXP + Loot kill settlement (`CommitKillSettlement`), owner-only same-map typed ground loot replication (`LSPAWN`, `LDESPAWN`), and original procedural ground loot sprites (`Client/Assets/LootSprite.cs`, `LootView.cs`). Pickup into inventory is deferred to Phase 007-F.
+Phase 007-E adds static item & loot table definitions (`Shared/Items.cs`: extensible `ItemCategory` with two provisional prototype materials `TestMaterial_001` at 80% qty `1–3` and `TestMaterial_002` at 25% qty `1` on `TestMonster_001_Loot`), server-authoritative `LootResolver` & `WorldLootManager` (`Server/Loot/*`), additive SQLite WAL Schema Migration `v4 → v5 → v6` (`loot_outcomes` + `world_loot`), single-transaction atomic EXP + Loot kill settlement (`CommitKillSettlement`), map-wide same-map ground loot replication (`LSPAWN`, `LPUBLIC`, `LDESPAWN`), and original procedural ground loot sprites (`Client/Assets/LootSprite.cs`, `LootView.cs`).
 
-- Optional server loot test flags: `--loot-seed <int>` (omit in production for CSPRNG), `--loot-lifetime-ms <int>` (default `60000` ms = 60 s).
+- **Loot Visibility, Ownership & Lifetime Rules (SAN-approved 2026-12-14, `PROVISIONAL_TEST_VALUE`)**:
+  - **Map-Wide Visibility**: Every player currently on the same map (`Map_B`) sees every dropped item, quantity, owner tag, and countdown timer (`Map_A` stays strictly isolated).
+  - **Owner Protection (0–30s)** & **Public Window (31–45s)**: Total ground lifetime is **45 seconds** (`--loot-lifetime-ms`, default `45000`). During the first **30 seconds** (`--loot-protect-ms`, default `30000`), only the Persistent Character ID who dealt the highest Effective Damage (tie-break: first hit) holds pickup rights (`[Yours ...s]` / `[Owner: Name ...s]`). From **31–45s**, the server broadcasts `LPUBLIC` and everyone on the map gains pickup eligibility (`[PUBLIC ...s]`) until `45s` expiration (`EXPIRED`). Actual item pickup into Inventory starts in Phase 007-F.
+- Optional server loot test flags: `--loot-seed <int>` (omit in production for CSPRNG), `--loot-protect-ms <int>` (default `30000`), `--loot-lifetime-ms <int>` (default `45000`).
 - With the game server stopped, run the Phase 007-E automated verification (uses loopback port `47779` and isolated temp DBs under `Builds/phase007e-test`) and full regression suite:
 
 ```powershell
@@ -177,4 +180,4 @@ python -B Tests/phase004.py
 python -B Tests/phase003.py
 ```
 
-- For SAN interactive 2-client manual QA (`.\Tools\Play-Local.ps1 -Players 2`): log in with two mock characters, cross to `Map_B`, kill `TestMonster_001` with Player A and confirm only Player A sees the cyan (`TestMaterial_001`) / amber (`TestMaterial_002`) ground loot sprites & `xQty` labels, confirm Player B on `Map_B` sees zero loot, confirm Q/E 180° orbit and Click-to-Move / Click-to-Target stay unaffected, confirm crossing to `Map_A` hides `Map_B` loot and returning restores it while unexpired, and confirm ground loot despawns after 60 seconds without becoming public.
+- For SAN interactive 2-client manual QA (`.\Tools\Play-Local.ps1 -Players 2`): log in with two mock characters, cross to `Map_B`, kill `TestMonster_001` with Player A and confirm **both Player A and Player B** see the cyan (`TestMaterial_001`) / amber (`TestMaterial_002`) ground loot sprites with owner countdown (`[Yours 29s]` on A, `[Owner: <Name> 29s]` on B), confirm hitting **31s** switches both screens to `[PUBLIC 14s]`, confirm **45s** expires the loot cleanly for everyone, and verify Q/E 180° orbit plus Click-to-Move / Click-to-Target stay unaffected.

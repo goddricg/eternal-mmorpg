@@ -371,3 +371,31 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
   - Pickup into Inventory, Equipment, Trading, Currency, NPC Shop, and Economy remain out of scope until Phase 007-F (awaiting explicit SAN approval).
 - **Next Authorized Action**:
   - SAN Manual QA (`.\Tools\Play-Local.ps1 -Players 2`) and Mew Final Review on Draft PR (`feature/007e-item-loot-system`). Do NOT merge PR or start Phase 007-F (Inventory System) without explicit SAN approval.
+
+## Phase 007-E Design Revision — Map-Wide Visibility, 30s Owner Lock & 31–45s Public Window (PASS 27/27; Ready for SAN Final Approval), 2026-12-14
+
+- **Date / Time**: 2026-12-14 00:21 +07:00 (2026-12-13 17:21 UTC)
+- **Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
+- **SAN Design Revision Implemented (`PROVISIONAL_TEST_VALUE`, superseding 60s owner-only-visibility draft)**:
+  1. **Map-Wide Ground Loot Visibility**: Every player in the same map (`Map_B`) receives `LSPAWN` / `LPUBLIC` / `LDESPAWN` and sees **all** dropped ground items (sprite + Item Name + `xQty` + Owner / Lock or Public timer). Cross-map isolation (`Map_A` vs `Map_B`) stays strictly enforced.
+  2. **45s Total Ground Lifetime & Two-Stage Pickup Eligibility (`0–30s` / `31–45s`)**:
+     - `0–30s` (`DefaultProtectionMs = 30000`, server CLI `--loot-protect-ms`): **Owner Protected** — only the Persistent Character ID with highest Effective Damage (overkill excluded, tie-break: first hit) holds pickup rights (`LootView` displays `[Yours <n>s]` / `[Owner: <Name> <n>s]`).
+     - `31–45s` (`protected_until_utc <= utcNow < expires_utc`): Server broadcasts `LPUBLIC` and promotes DB `access_state='PUBLIC'` asynchronously; ground label switches to `[PUBLIC <n>s]` and everyone on the same map gains pickup eligibility for the remaining 15 seconds.
+     - `45s` (`DefaultLifetimeMs = 45000`, `--loot-lifetime-ms`): Server broadcasts `LDESPAWN EXPIRED` and marks DB `state='EXPIRED'` asynchronously.
+  3. **Scope Preserved**: Client pickup-into-inventory verbs (`PICKUP`, `PICKUP_LOOT`, `GRANT_ITEM`, etc.) remain rejected (`ERROR AUTH` / `ERROR UNAUTHORIZED`) until Phase 007-F.
+- **SQLite Additive Migration `v5 → v6` (`Server/Persistence/*`)**:
+  - Adds `owner_name`, `protected_until_utc`, and `access_state` (`'PROTECTED'|'PUBLIC'`) to `world_loot` plus `idx_world_loot_active_map` cleanly across v1–v5 databases (0 data loss).
+  - Server restart hydration preserves exact `protected_until_utc` and `expires_utc`, auto-promoting past-due protection rows to `PUBLIC` and expiring past-due rows without ever extending lifetimes.
+- **Updated Build & Verified SHA-256 Hashes**:
+  - `Tools/Publish-Server.ps1`: exit 0, **0 errors / 0 warnings**
+    - `Builds/Server/EternalServer.dll`: SHA-256 `C3F91FAAB3ADC446CC8F8DCDEEA0BFEB07ABB03595F9B423D3B96E392D1C23B1`
+    - `Builds/Server/Eternal.Shared.dll` == `Client/Assets/Eternal.Shared.dll`: SHA-256 `6C5B7C2881593C3761173817E90F72A83F1C5B40DE2D1C23835051962ABB0C35`
+  - Unity `6000.7.0f1` `FoundationBuild.Windows` (`Builds/phase007e-build.log`): `Succeeded, errors=0, warnings=0`
+    - `Builds/Client/Eternal_Data/Managed/Assembly-CSharp.dll`: SHA-256 `DB16A73301E6C431D3D1E6045B222B9C720D57DB89C7CA74E4579DE67B985007`
+- **Actual Automated Test Evidence (Post-Revision, Identical Binaries)**:
+  - `dotnet run --project Tests/VitalsOrder`: exit 0 — verified all reward checks + Item/LootTable (#1–#2), 0%/100% & 30s/45s defaults (#3), qty 1–3 & 1 + independent roll + N=10,000 distribution (#4–#6), `WorldLootManager.CanPickup` across `[0..30s]` owner-only vs `[31..45s]` public vs wrong-map vs `>=45s` expired, atomic rollback (#23), retry no-reroll (#15), no-drop idempotency (#16), restart protection/expiry preservation (#17), and genuine **v4→v6** + **v5→v6** migrations (#24).
+  - `python -B Tests/phase007e.py` (`Builds/phase007e-test/tmp7kzsigws`): exit 0 — verified 26/26 live & 2-client Unity gates: default `lootProtectMs=30000 lootLifetimeMs=45000`, unauthorized rejection (#22), admin despawn zero loot (#9), map-wide visibility on `Map_B` (`A & B` both see item + owner `protMs=29971`, `remMs=44971`; `Map_A=0`) (#7, #19), cross-map hide/restore & late peer entry (#20), disconnect/reconnect timer continuity (`29971->27358ms`, `44971->42358ms`) (#13), concurrent 2-client kill (#14), highest effective damage vs killing blow (#10), exact 60-vs-60 first-hit tie-break (#11), overkill exclusion (`65 eff vs 55 eff`) & offline owner snapshot (#12, #21), live two-stage transition `Protected -> LPUBLIC -> LDESPAWN EXPIRED` (#18), restart past-due lock promotion without extending `expires_utc` & live storage rollback/recovery (#17, #23), player death zero loot (#8), live `v4→v6` migration (#24), Lv 2 `165/165 HP` compatibility (#25), and 2-client Unity rendering (`owner` saw protected drop + 180° orbit + `publics=2` + `despawns=2`; `observer` witnessed `LOOT_TEST OBSERVER_SAW_PROTECTED`, `maxLoot=2`, `publics=2`, `despawns=2`, `lootSprites=0`, 0 exceptions) (#26).
+  - Full Regression Suite (#27): `Tests/phase007d.py`, `phase007c.py`, `phase007b.py`, `phase007a.py`, `phase006.py`, `phase005.py`, `phase004.py`, `phase003.py` — **ALL PASS (exit 0)**.
+  - **Performance Baseline (Post-Revision)**: `ticks=135`, `tick_avg_ms=0.2352 ms`, `tick_max_ms=10.5936 ms`, `loot=6`, `loot_res_avg_ms=0.2843 ms`, `loot_res_max_ms=1.0221 ms`, `reward_tx_avg_ms=9.4356 ms`, `reward_tx_max_ms=20.6742 ms`, `reward_queue_max=1 / 512`, `max_queue_depth=6 / 512`, `slow_drops=0`, `cpu_pct=0.63%`.
+- **Next Authorized Action**:
+  - Request explicit **SAN Approval** to close **Phase 007-E** and merge Draft PR #8 (`feature/007e-item-loot-system` → `main`), and await Mew Final Review. Do NOT merge PR #8 or begin Phase 007-F (Inventory System) until SAN explicitly approves.

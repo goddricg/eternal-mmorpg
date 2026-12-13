@@ -75,9 +75,20 @@ internal sealed partial class WorldState
         if (!string.IsNullOrEmpty(monster.Definition.LootTableId) &&
             LootTableCatalog.TryGet(monster.Definition.LootTableId, out var lootTable))
         {
+            var (_, ownerCharId) = LootResolver.SelectLootOwner(credits);
+            string ownerNameFallback = "Traveler";
+            foreach (var p in bySession.Values)
+            {
+                if (p.CharacterId == ownerCharId && !string.IsNullOrEmpty(p.Tag))
+                {
+                    ownerNameFallback = p.Tag;
+                    break;
+                }
+            }
             lootPlan = lootResolver.CreateRollPlan(
                 lootTable,
                 credits,
+                ownerNameFallback,
                 monster.Map,
                 monster.CurrentPosition,
                 DateTime.UtcNow,
@@ -142,25 +153,17 @@ internal sealed partial class WorldState
                                 if (addedLoot.Count > 0)
                                 {
                                     DateTime nowUtc = DateTime.UtcNow;
-                                    Guid lootOwnerId = addedLoot[0].Record.OwnerCharacterId;
-                                    Player? ownerSession = null;
-                                    foreach (var candidate in bySession.Values)
+                                    // SAN-approved 2026-12-14: ALL players in the same map see every ground drop.
+                                    for (int i = 0; i < addedLoot.Count; i++)
                                     {
-                                        if (candidate.SyncEnabled && candidate.CharacterId == lootOwnerId)
+                                        var inst = addedLoot[i];
+                                        if (inst.RemainingMs(nowUtc) > 0)
                                         {
-                                            ownerSession = candidate;
-                                            break;
-                                        }
-                                    }
-
-                                    // Owner-only AND same-map visibility (never send to other players).
-                                    if (ownerSession != null)
-                                    {
-                                        for (int i = 0; i < addedLoot.Count; i++)
-                                        {
-                                            var inst = addedLoot[i];
-                                            if (ownerSession.Map.Id == inst.Record.MapId && inst.RemainingMs(nowUtc) > 0)
-                                                ownerSession.Enqueue(worldLoot.FormatSpawnLine(inst, nowUtc));
+                                            BroadcastMapLineLocked(
+                                                inst.Record.MapId,
+                                                worldLoot.FormatSpawnLine(inst, nowUtc),
+                                                isMonster: false,
+                                                excludedPeerIds: null);
                                         }
                                     }
                                 }
