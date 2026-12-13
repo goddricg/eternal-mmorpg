@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../../Server/Persistence/*.cs" />
     <Compile Include="../../Server/Loot/*.cs" />
+    <Compile Include="../../Server/Inventory/*.cs" />
     <ProjectReference Include="../../Shared/Eternal.Shared.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
   </ItemGroup>

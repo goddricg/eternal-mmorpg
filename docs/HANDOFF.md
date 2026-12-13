@@ -399,3 +399,55 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
   - **Performance Baseline (Post-Revision)**: `ticks=135`, `tick_avg_ms=0.2352 ms`, `tick_max_ms=10.5936 ms`, `loot=6`, `loot_res_avg_ms=0.2843 ms`, `loot_res_max_ms=1.0221 ms`, `reward_tx_avg_ms=9.4356 ms`, `reward_tx_max_ms=20.6742 ms`, `reward_queue_max=1 / 512`, `max_queue_depth=6 / 512`, `slow_drops=0`, `cpu_pct=0.63%`.
 - **Next Authorized Action**:
   - Request explicit **SAN Approval** to close **Phase 007-E** and merge Draft PR #8 (`feature/007e-item-loot-system` → `main`), and await Mew Final Review. Do NOT merge PR #8 or begin Phase 007-F (Inventory System) until SAN explicitly approves.
+
+## Phase 007-E Final Acceptance — PASS & MERGED, 2026-12-14
+
+- **Date / Time**: 2026-12-14 00:36 +07:00 (2026-12-13 17:36 UTC)
+- **Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
+- **Closure Verification**:
+  - Synced `Game Design Record` (append-only `Rev 17 → Rev 18`, readback verified `20,587` chars) with SAN's 2026-12-14 revision (`Map-Wide Visibility`, `30s` owner protection, `31–45s` public unlock, `45s` total ground lifetime) explicitly superseding the earlier 60s owner-only draft without deleting prior history.
+  - SAN approved Phase 007-E closure & PR #8 merge and approved Phase 007-F Design Gate (`A–F`: `20` configurable slots without weight, stack up to `MaxStackSize = 99` merging partial stacks first, `1.8` units pickup range with auto-approach and Auto-loot OFF, All-or-Nothing capacity rejection, `I` key Grid/Icon/Quantity/Tooltip UI, zero item loss on death).
+  - PR #8 (`feature/007e-item-loot-system` → `main`, head `08d5228820c919be85e4e0d5bcee396ffc5d549b`) merged cleanly into `main` at **`910c2bba7a4985798f0dce607756c4847def3935`**; `feature/007f-inventory-pickup` branched directly from `910c2bba`.
+
+## Phase 007-F — Server-Authoritative Inventory & Atomic Item Pickup (Automated QA PASS 29/29 + Full Regressions; SAN Manual QA & PR Review Pending), 2026-12-14
+
+- **Date / Time**: 2026-12-14 01:02 +07:00 (2026-12-13 18:02 UTC)
+- **Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
+- **Branch & Base Checkpoint**: `feature/007f-inventory-pickup` cleanly branched from verified `main` `910c2bba7a4985798f0dce607756c4847def3935`
+- **SAN Design Gate Decisions (`A–F`, `PROVISIONAL_TEST_VALUE`, recorded in Game Design Record `Rev 19`)**:
+  - **A. Capacity**: `20` slots per character (`--inventory-slots <1..200>`, no Weight System).
+  - **B. Stacking**: Honors `ItemDefinition.MaxStackSize` (`99` for `TestMaterial_001`/`TestMaterial_002`; `1` slot each for non-stackables), merging lowest `slot_index` partial stack first before allocating lowest empty slots.
+  - **C. Pickup Interaction**: Server-enforced **`1.8` units** Pickup Range, Auto-loot OFF; clicking out-of-range ground loot auto-approaches and triggers `PICKUP` on arrival.
+  - **D. Inventory Full**: Strict All-or-Nothing rejection (`PICKUP_ERR INV_FULL`) — never partially grants or deletes ground loot.
+  - **E. Minimal Inventory UI**: `I` key & HUD button toggle (`4×5` IMGUI grid, procedural icons, quantity, `Used/Capacity`, revision, hover tooltip).
+  - **F. Death Rule**: **Zero item loss** on Player Death (per ADR-003 D6).
+  - **Preserved Phase 007-E Rules**: Map-wide ground loot visibility (`Map_B`), `30s` owner lock, `31–45s` public pickup (`LPUBLIC`), `45s` expiry (`EXPIRED`), disconnect/restart never extends timers.
+- **Persistence & Transaction Architecture (`docs/ADR-001.md`, `docs/ADR-003.md`)**:
+  - **Schema Migration `v6 → v7` (`Server/Persistence/SqlitePersistenceStore.cs`)**: Rebuilds `world_loot` with `state IN ('ACTIVE', 'EXPIRED', 'CLAIMED')`, adds `character_inventory_meta` (`capacity`, `revision`), `character_inventory` (`PRIMARY KEY(character_id, slot_index)`, `item_instance_id`), and `loot_claims` (`PRIMARY KEY(loot_id)`, `request_id`), backfilling all existing characters to `20` slots (`rev=0`).
+  - **Atomic Single-TX `CommitLootClaim` (`Server/Persistence/InventoryPersistence.cs`, `Server/Inventory/InventoryPlanner.cs`, `Server/WorldInventory.cs`)**: Runs in a single SQLite `BEGIN IMMEDIATE` transaction checking character ownership, `loot_claims` idempotent `(loot_id, request_id)` replay vs conflict, `world_loot` state & expiration-before-claim ordering, map/protection checks, and `InventoryPlanner.PlanAdd` All-or-Nothing allocation before atomically updating `world_loot` (`WHERE state = 'ACTIVE'`), inserting/updating `character_inventory`, writing `loot_claims`, and bumping `revision`. Competing pickup tasks serialize per `characterId` + `lootId` off the 20 Hz `WorldState.gate` lock.
+- **Changed Files**:
+  - `Shared/Inventory.cs`, `Shared/Items.cs`
+  - `Server/Inventory/InventoryPlanner.cs`, `Server/Persistence/Models.cs`, `Server/Persistence/IPersistenceStore.cs`, `Server/Persistence/SqlitePersistenceStore.cs`, `Server/Persistence/InventoryPersistence.cs`, `Server/Loot/WorldLootManager.cs`, `Server/ServerMetrics.cs`, `Server/WorldInventory.cs`, `Server/WorldState.cs`, `Server/Program.cs`
+  - `Client/Assets/InventoryUI.cs` (+ `.meta`), `Client/Assets/LootView.cs`, `Client/Assets/LocalConnection.cs`, `Client/Assets/PrototypeWorld.cs`
+  - `Tests/VitalsOrder/VitalsOrder.csproj`, `Tests/VitalsOrder/Program.cs`, `Tests/VitalsOrder/LootChecks.cs`, `Tests/VitalsOrder/InventoryChecks.cs`, `Tests/combat_fixture.py`, `Tests/phase007a.py`, `Tests/phase007d.py`, `Tests/phase007e.py`, `Tests/phase007f.py`
+  - `docs/ADR-001.md`, `docs/ADR-003.md`, `docs/HANDOFF.md`, `README.md`
+- **Verified Build Hashes (Identical Tested Binaries)**:
+  - `Tools/Publish-Server.ps1`: exit 0, **0 errors / 0 warnings**
+    - `Builds/Server/EternalServer.dll`: SHA-256 `a878da3034a7077ceab2f9b0ed174d1a0a38235073b93598ce82faeb0c9569e4`
+    - `Builds/Server/Eternal.Shared.dll` == `Client/Assets/Eternal.Shared.dll`: SHA-256 `3bd4ed8e7adc3ecb2c439d9568077fa84103e697dcf93440e7a7f01012fcf81f`
+  - Unity `6000.7.0f1` `FoundationBuild.Windows` (`Builds/phase007f-build.log`): `Succeeded, errors=0, warnings=0`
+    - `Builds/Client/Eternal_Data/Managed/Assembly-CSharp.dll`: SHA-256 `34a326c7b91367ef049775ef9f6d3db955926b84d76fb7c305b1e4d9ddb7ea56`
+- **Actual Automated Test Evidence (Matching All Tested Binaries Above)**:
+  - `dotnet run --project Tests/VitalsOrder`: **exit 0** — verified all Reward & Loot checks plus `InventoryChecks`: stack merge (lowest `SlotIndex` partial priority), `MaxStackSize = 99` overflow (#12, #13), generic non-stackable `MaxStackSize == 1` unit + SQLite allocation (#14), All-or-Nothing `INV_FULL` planner + DB `Capacity = 1` check (#15), owner protection / wrong map / unauthorized / expiration-before-claim / idempotent replay / `AlreadyClaimed` / public window (`31–45s`), restart `CLAIMED` non-rehydration (#22), SQLite `BEFORE INSERT ON loot_claims` & `BEFORE UPDATE ON character_inventory_meta` trigger rollback recovery (#20), and genuine `v6 → v7` migration preservation (#1, #2, #3).
+  - `python -B Tests/phase007f.py` (`Builds/phase007f-test/tmpcm66aaer`): **exit 0** — verified all live protocol & 2-client Unity E2E checks: `20`-slot default & `v6 → v7` live server migration (#1, #2), unauth/lobby/in-world/malformed/cross-account command rejection (#11, #25, #26), valid owner pickup & `LDESPAWN CLAIMED` 2-client sync (#4, #27), exact `requestId` replay & `ALREADY_CLAIMED` (#17), stack merge (#12), `OUT_OF_RANGE (>1.8u)` (#9), `OWNER_PROTECTED (<30s)` (#5), `LPUBLIC (31–45s)` pickup (#6), `WRONG_MAP` (#8), expired reject (#7), `--inventory-slots 1` All-or-Nothing `INV_FULL` leaving loot `ACTIVE` (#15), concurrent 2-client public race granting strictly 1 winner (#16), expiry-boundary race (#18), abrupt disconnect + reconnect reconciliation (#19, #21), server restart persistence without `CLAIMED` rehydration (#22, #23), same-account char isolation (#24), Lv 2 `165/165` level-up, `PICKUP_ERR DEAD` + zero item loss on Player Death/Respawn (#10, #29), and live 2-client Unity `--inv-test` (`owner`: `pickOk=1 rev=1 slots=1 cap=20 remLoot=0 lootSprites=0` + 180° Q/E orbit; `observer`: `observedDespawn=1 loot=0 sprites=0`; 0 Unity exceptions) (#28).
+  - **Full Regression Suite (#30)**: `Tests/phase007e.py`, `phase007d.py`, `phase007c.py`, `phase007b.py`, `phase007a.py`, `phase006.py`, `phase005.py`, `phase004.py`, `phase003.py` — **ALL PASS (exit 0)**.
+- **Performance Telemetry (Local Sample vs Phase 007-E Baseline)**:
+  - Phase 007-E baseline (`phase007e.py` post-revision): `tick_avg_ms=0.2352 ms`, `tick_max_ms=10.5936 ms`, `reward_tx_avg_ms=9.4356 ms`.
+  - Phase 007-F (`phase007f.py` combat+death sample `ticks=594`): `tick_avg_ms=0.0784 ms`, `tick_max_ms=10.8536 ms` (<50 ms 20 Hz budget), `pickup_avg_ms=0.5048 ms` (max `0.6491 ms`), `inv_tx_avg_ms=61.8951 ms` (off `WorldState.gate`), `inv_queue_max=1 / 512`, `slow_drops=0`.
+  - Phase 007-F (`phase007f.py` Unity `--inv-test` sample `ticks=302`): `tick_avg_ms=0.1210 ms`, `tick_max_ms=12.4507 ms`, `pickup_avg_ms=0.6823 ms`, `inv_tx_avg_ms=42.6788 ms`, `inv_queue_max=1 / 512`, `slow_drops=0`.
+- **Known Issues & Honest Fault Boundaries**:
+  - Crash before `CommitLootClaim` SQLite commit leaves ground loot `ACTIVE` (safely retryable once rebooted, within its original `expires_utc`); crash after SQLite commit but before TCP `INVENTORY_DELTA`/`PICKUP_OK` delivery still persists the item cleanly and recovers on next `ENTER_WORLD` or `GET_INVENTORY`.
+  - Equipment, Consumable usage, Inventory Drop/Delete, Trading, Currency, NPC Shop, Storage, Crafting, Weight, Auto-loot, Redweir, Academy, Class Selection, and Public Server remain deferred outside Phase 007-F scope.
+- **Next Authorized Action**:
+  - Await **SAN Manual QA (`.\Tools\Play-Local.ps1 -Players 2`)** and **Mew / ChatGPT Code Review** on Draft PR (`feature/007f-inventory-pickup` → `main`). **Do NOT merge Draft PR or begin Phase 007-QA / Phase 008 without explicit SAN approval.**
+

@@ -254,6 +254,9 @@ internal static class LootChecks
                 v4Conn.Open();
                 using var v4Cmd = v4Conn.CreateCommand();
                 v4Cmd.CommandText = """
+                    DROP TABLE IF EXISTS loot_claims;
+                    DROP TABLE IF EXISTS character_inventory;
+                    DROP TABLE IF EXISTS character_inventory_meta;
                     DROP TABLE world_loot;
                     DROP TABLE loot_outcomes;
                     DELETE FROM schema_migrations WHERE version >= 5;
@@ -262,7 +265,7 @@ internal static class LootChecks
             }
             var migrated4 = new SqlitePersistenceStore(v4Path);
             migrated4.InitializeAndMigrate();
-            Check(migrated4.SchemaVersion == 6, "Migrated v4 -> v6");
+            Check(migrated4.SchemaVersion >= 6, "Migrated v4 -> current");
             Check(migrated4.FindCharacterStats(mainChar) != null, "Existing character stats preserved across v4 -> v6");
             Check(migrated4.FindCharacterById(charB) != null, "Existing second account character preserved across v4 -> v6");
 
@@ -273,6 +276,9 @@ internal static class LootChecks
                 v5Conn.Open();
                 using var v5Cmd = v5Conn.CreateCommand();
                 v5Cmd.CommandText = """
+                    DROP TABLE IF EXISTS loot_claims;
+                    DROP TABLE IF EXISTS character_inventory;
+                    DROP TABLE IF EXISTS character_inventory_meta;
                     CREATE TABLE world_loot_v5 (
                         loot_id TEXT PRIMARY KEY,
                         run_id TEXT NOT NULL,
@@ -302,7 +308,7 @@ internal static class LootChecks
             }
             var migrated5 = new SqlitePersistenceStore(v5Path);
             migrated5.InitializeAndMigrate();
-            Check(migrated5.SchemaVersion == 6, "Migrated v5 -> v6");
+            Check(migrated5.SchemaVersion >= 6, "Migrated v5 -> current");
             Check(migrated5.FindCharacterStats(mainChar) != null, "Existing character stats preserved across v5 -> v6");
             Console.WriteLine("PASS 007-E #24 v4 -> v6 & v5 -> v6 migration integrity");
         }
