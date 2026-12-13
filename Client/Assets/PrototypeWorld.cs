@@ -24,6 +24,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private Camera view;
     private SpriteRenderer player;
     private Sprite[] frontPalettes, backPalettes;
+    private Sprite[] monsterFrontPalettes, monsterBackPalettes;
     private Transform floor, pad, marker, shadow, localRing;
     private Material turf, rim, shadowMat;
     private Map map;
@@ -57,12 +58,15 @@ public sealed class PrototypeWorld : MonoBehaviour
     private string authTestPass = string.Empty;
     private string authTestChar = string.Empty;
     private string authTestMode = string.Empty;
+    private bool monsterTesting;
 
     private readonly Dictionary<int, RemotePlayerView> remotes = new Dictionary<int, RemotePlayerView>();
+    private readonly Dictionary<int, MonsterView> monsters = new Dictionary<int, MonsterView>();
     private bool inSnapshot;
     private string snapshotMapId;
     private int snapshotGen;
     private readonly Dictionary<int, EntitySnapshot> stagedSnapshot = new Dictionary<int, EntitySnapshot>();
+    private readonly Dictionary<int, MonsterSnapshot> stagedMonsters = new Dictionary<int, MonsterSnapshot>();
 
     private static Material Paint(string hex)
     {
@@ -134,6 +138,14 @@ public sealed class PrototypeWorld : MonoBehaviour
             backPalettes[i] = Traveler.Create(true, i);
         }
 
+        monsterFrontPalettes = new Sprite[MonsterSprite.PaletteCount];
+        monsterBackPalettes = new Sprite[MonsterSprite.PaletteCount];
+        for (int i = 0; i < MonsterSprite.PaletteCount; i++)
+        {
+            monsterFrontPalettes[i] = MonsterSprite.Create(false, i);
+            monsterBackPalettes[i] = MonsterSprite.Create(true, i);
+        }
+
         player = new GameObject("Traveler").AddComponent<SpriteRenderer>();
         player.sprite = frontPalettes[0];
 
@@ -142,6 +154,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         mpTesting = Array.IndexOf(args, "--mp-test") >= 0;
         mpRole = ArgValue(args, "--mp-role");
         authTesting = Array.IndexOf(args, "--auth-test") >= 0;
+        monsterTesting = Array.IndexOf(args, "--monster-test") >= 0;
         authTestUser = ArgValue(args, "--auth-user");
         authTestPass = ArgValue(args, "--auth-pass");
         authTestChar = ArgValue(args, "--auth-char");
@@ -150,7 +163,11 @@ public sealed class PrototypeWorld : MonoBehaviour
         SetVisible(false);
     }
 
-    private void OnDestroy() => ClearRemotes();
+    private void OnDestroy()
+    {
+        ClearRemotes();
+        ClearMonsters();
+    }
 
     private void SetVisible(bool value)
     {
@@ -168,9 +185,18 @@ public sealed class PrototypeWorld : MonoBehaviour
         stagedSnapshot.Clear();
     }
 
+    private void ClearMonsters()
+    {
+        foreach (var monster in monsters.Values)
+            monster.Dispose();
+        monsters.Clear();
+        stagedMonsters.Clear();
+    }
+
     private void ExitWorldVisuals()
     {
         ClearRemotes();
+        ClearMonsters();
         map = null;
         generation = -1;
         localEntityId = 0;
@@ -182,6 +208,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     private void SwitchMap(Map next, int seq, Vector3 arrival)
     {
         ClearRemotes();
+        ClearMonsters();
         map = next;
         generation = seq;
         localServerPos = arrival;
@@ -338,6 +365,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                     snapshotMapId = evt.SnapHeader.MapId;
                     snapshotGen = evt.SnapHeader.Generation;
                     stagedSnapshot.Clear();
+                    stagedMonsters.Clear();
                     break;
 
                 case NetworkEventKind.Spawn:
@@ -354,6 +382,18 @@ public sealed class PrototypeWorld : MonoBehaviour
 
                 case NetworkEventKind.Despawn:
                     HandleDespawn(evt.Despawn);
+                    break;
+
+                case NetworkEventKind.MonsterSpawn:
+                    HandleMonsterSpawn(evt.Monster);
+                    break;
+
+                case NetworkEventKind.MonsterUpdate:
+                    HandleMonsterUpdate(evt.Monster);
+                    break;
+
+                case NetworkEventKind.MonsterDespawn:
+                    HandleMonsterDespawn(evt.MonsterDespawn);
                     break;
 
                 case NetworkEventKind.LegacyPos:
@@ -445,6 +485,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (!match)
         {
             stagedSnapshot.Clear();
+            stagedMonsters.Clear();
             return;
         }
 
@@ -463,8 +504,24 @@ public sealed class PrototypeWorld : MonoBehaviour
         foreach (var entry in stagedSnapshot.Values)
             UpsertRemote(entry, logEvent: true);
 
+        var staleMonsters = new List<int>();
+        foreach (int existingMonsterId in monsters.Keys)
+        {
+            if (!stagedMonsters.ContainsKey(existingMonsterId))
+                staleMonsters.Add(existingMonsterId);
+        }
+        foreach (int mid in staleMonsters)
+        {
+            monsters[mid].Dispose();
+            monsters.Remove(mid);
+        }
+
+        foreach (var mEntry in stagedMonsters.Values)
+            UpsertMonster(mEntry, logEvent: true);
+
         stagedSnapshot.Clear();
-        Debug.Log($"MP SNAPSHOT {map.Id} {generation} remotes={remotes.Count}");
+        stagedMonsters.Clear();
+        Debug.Log($"MP SNAPSHOT {map.Id} {generation} remotes={remotes.Count} monsters={monsters.Count}");
     }
 
     private void UpsertRemote(EntitySnapshot state, bool logEvent)
@@ -503,6 +560,66 @@ public sealed class PrototypeWorld : MonoBehaviour
             remote.Dispose();
             remotes.Remove(notice.EntityId);
             Debug.Log($"MP REMOTE_DESPAWN {notice.EntityId} {notice.MapId} {notice.Reason} remotes={remotes.Count}");
+        }
+    }
+
+    private void HandleMonsterSpawn(MonsterSnapshot state)
+    {
+        if (inSnapshot)
+        {
+            if (state.MapId == snapshotMapId)
+                stagedMonsters[state.EntityId] = state;
+            return;
+        }
+
+        if (map == null || state.MapId != map.Id) return;
+        UpsertMonster(state, logEvent: true);
+    }
+
+    private void UpsertMonster(MonsterSnapshot state, bool logEvent)
+    {
+        if (monsters.TryGetValue(state.EntityId, out var existing))
+        {
+            if (existing.SpawnGeneration != state.SpawnGeneration)
+            {
+                existing.Dispose();
+                monsters.Remove(state.EntityId);
+            }
+            else
+            {
+                existing.ApplyState(state);
+                return;
+            }
+        }
+
+        int palette = MonsterSprite.PaletteForMonster(state.DefinitionId, state.EntityId);
+        var created = new MonsterView(state, monsterFrontPalettes[palette], shadowMat);
+        monsters[state.EntityId] = created;
+        if (logEvent)
+            Debug.Log($"MONSTER_SPAWN id={state.EntityId} def={state.DefinitionId} map={state.MapId} palette={palette} state={MonsterProtocol.FormatAiState(state.AiState)} gen={state.SpawnGeneration} monsters={monsters.Count}");
+    }
+
+    private void HandleMonsterUpdate(MonsterSnapshot state)
+    {
+        if (map == null || state.MapId != map.Id) return;
+        if (monsters.TryGetValue(state.EntityId, out var viewItem))
+        {
+            viewItem.ApplyState(state);
+            return;
+        }
+        link.RequestSnapshot();
+    }
+
+    private void HandleMonsterDespawn(MonsterDespawnNotice notice)
+    {
+        if (inSnapshot)
+            stagedMonsters.Remove(notice.EntityId);
+
+        if (monsters.TryGetValue(notice.EntityId, out var viewItem) && viewItem.SpawnGeneration <= notice.SpawnGeneration)
+        {
+            viewItem.Dispose();
+            monsters.Remove(notice.EntityId);
+            Debug.Log($"MONSTER_DESPAWN id={notice.EntityId} map={notice.MapId} reason={notice.Reason} gen={notice.SpawnGeneration} monsters={monsters.Count}");
         }
     }
 
@@ -570,6 +687,27 @@ public sealed class PrototypeWorld : MonoBehaviour
         return count;
     }
 
+    private int CountPlayerSprites()
+    {
+        int count = 0;
+        foreach (var sr in FindObjectsByType<SpriteRenderer>())
+        {
+            string n = sr.gameObject.name;
+            if (n == "Traveler" || n.StartsWith("RemoteTraveler_", StringComparison.Ordinal)) count++;
+        }
+        return count;
+    }
+
+    private int CountMonsterSprites()
+    {
+        int count = 0;
+        foreach (var sr in FindObjectsByType<SpriteRenderer>())
+        {
+            if (sr.gameObject.name.StartsWith("Monster_", StringComparison.Ordinal)) count++;
+        }
+        return count;
+    }
+
     private void Update()
     {
         fps = Mathf.Lerp(fps, 1 / Mathf.Max(Time.unscaledDeltaTime, .001f), .1f);
@@ -579,6 +717,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             if (mpTesting) ExerciseMultiplayer();
             if (authTesting) ExerciseAuthPersistence();
+            if (monsterTesting) ExerciseMonsterTest();
             return;
         }
 
@@ -590,6 +729,9 @@ public sealed class PrototypeWorld : MonoBehaviour
 
         foreach (var remote in remotes.Values)
             remote.TickVisual(Time.deltaTime, view, frontPalettes[remote.PaletteIndex], backPalettes[remote.PaletteIndex]);
+
+        foreach (var monster in monsters.Values)
+            monster.TickVisual(Time.deltaTime, view, monsterFrontPalettes[monster.PaletteIndex], monsterBackPalettes[monster.PaletteIndex]);
 
         var mouse = Mouse.current;
         if (mouse != null && mouse.leftButton.wasPressedThisFrame)
@@ -603,6 +745,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (worldTesting) Exercise();
         if (mpTesting) ExerciseMultiplayer();
         if (authTesting) ExerciseAuthPersistence();
+        if (monsterTesting) ExerciseMonsterTest();
     }
 
     // Phase 004 regression runner (--world-test).
@@ -658,7 +801,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 0:
                 if (map == null || map.Id != "Map_A" || remotes.Count != 1) return;
                 mpPeerId = FirstRemote().EntityId;
-                Debug.Log($"MP_TEST A_SEES_B_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForIdentity(localTag, localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                Debug.Log($"MP_TEST A_SEES_B_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForIdentity(localTag, localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={CountPlayerSprites()}");
                 link.Walk("Map_A", generation, new Vector3(-2.5f, 0f, 2.0f));
                 mpStage = 1;
                 mpStageTime = Time.time;
@@ -678,12 +821,12 @@ public sealed class PrototypeWorld : MonoBehaviour
                 {
                     if (remotes.Count == 0)
                     {
-                        Debug.Log($"MP_TEST A_IN_MAP_B_ISOLATED remotes=0 totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                        Debug.Log($"MP_TEST A_IN_MAP_B_ISOLATED remotes=0 totalSprites={CountPlayerSprites()}");
                         mpStage = 3;
                     }
                     else if (remotes.ContainsKey(mpPeerId))
                     {
-                        Debug.Log($"MP_TEST A_SEES_B_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                        Debug.Log($"MP_TEST A_SEES_B_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={CountPlayerSprites()}");
                         link.Walk("Map_B", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
                         mpStage = 4;
                     }
@@ -693,7 +836,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 3:
                 if (map != null && map.Id == "Map_B" && remotes.ContainsKey(mpPeerId))
                 {
-                    Debug.Log($"MP_TEST A_SEES_B_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                    Debug.Log($"MP_TEST A_SEES_B_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={CountPlayerSprites()}");
                     link.Walk("Map_B", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
                     mpStage = 4;
                 }
@@ -710,7 +853,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 5:
                 if (remotes.Count == 0)
                 {
-                    Debug.Log($"MP_TEST A_OBSERVED_B_DISCONNECT remotes=0 totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                    Debug.Log($"MP_TEST A_OBSERVED_B_DISCONNECT remotes=0 totalSprites={CountPlayerSprites()}");
                     mpStage = 6;
                 }
                 break;
@@ -734,7 +877,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 0:
                 if (map == null || map.Id != "Map_A" || remotes.Count != 1) return;
                 mpPeerId = FirstRemote().EntityId;
-                Debug.Log($"MP_TEST B_SEES_A_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForIdentity(localTag, localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                Debug.Log($"MP_TEST B_SEES_A_MAP_A self={localEntityId} selfPalette={Traveler.PaletteForIdentity(localTag, localEntityId)} peer={mpPeerId} peerPalette={FirstRemote().PaletteIndex} localSprites={CountLocalSprites()} totalSprites={CountPlayerSprites()}");
                 link.Walk("Map_A", generation, new Vector3(1.5f, 0f, -2.5f));
                 mpStage = 1;
                 break;
@@ -750,7 +893,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 2:
                 if (remotes.Count == 0)
                 {
-                    Debug.Log($"MP_TEST B_OBSERVED_A_LEFT_MAP_A remotes=0 totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                    Debug.Log($"MP_TEST B_OBSERVED_A_LEFT_MAP_A remotes=0 totalSprites={CountPlayerSprites()}");
                     link.Walk("Map_A", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
                     mpStage = 3;
                 }
@@ -759,7 +902,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             case 3:
                 if (map != null && map.Id == "Map_B" && generation == 1 && remotes.ContainsKey(mpPeerId))
                 {
-                    Debug.Log($"MP_TEST B_SEES_A_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={FindObjectsByType<SpriteRenderer>().Length}");
+                    Debug.Log($"MP_TEST B_SEES_A_MAP_B peer={mpPeerId} remotes={remotes.Count} totalSprites={CountPlayerSprites()}");
                     mpStageTime = Time.time;
                     mpStage = 4;
                 }
@@ -905,6 +1048,88 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 
+    // Phase 007-B live Unity 2-client monster verification (--monster-test).
+    private int monsterStage;
+    private float monsterStageTime;
+    private string monsterIdentitySummary = string.Empty;
+    private void ExerciseMonsterTest()
+    {
+        switch (monsterStage)
+        {
+            case 0:
+                if (screenState != ClientScreenState.Login) return;
+                link.Register(authTestUser, authTestPass);
+                monsterStage = 1;
+                break;
+
+            case 1:
+                if (screenState != ClientScreenState.CharacterSelect) return;
+                link.CreateCharacter(authTestChar);
+                monsterStage = 2;
+                break;
+
+            case 2:
+                if (screenState != ClientScreenState.CharacterSelect || string.IsNullOrEmpty(selectedCharacterId)) return;
+                link.EnterWorld(selectedCharacterId);
+                monsterStage = 3;
+                break;
+
+            case 3:
+                if (screenState != ClientScreenState.InWorld || map == null || map.Id != "Map_A") return;
+                Debug.Log($"MONSTER_TEST MAP_A_ISOLATED user={authTestUser} monsters={monsters.Count} monsterSprites={CountMonsterSprites()}");
+                link.Walk("Map_A", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
+                monsterStage = 4;
+                break;
+
+            case 4:
+                if (map == null || map.Id != "Map_B" || monsters.Count < 2) return;
+                var ids = new List<int>(monsters.Keys);
+                ids.Sort();
+                var parts = new List<string>();
+                foreach (int mid in ids)
+                {
+                    var m = monsters[mid];
+                    parts.Add($"{m.EntityId}:{m.DefinitionId}:{m.PaletteIndex}");
+                }
+                monsterIdentitySummary = string.Join(",", parts);
+                // Verify 180-deg camera orbit remains intact while monsters are rendered.
+                Vector3 before = player.transform.position;
+                Orbit(-90);
+                Vector3 vStart = view.transform.position - before;
+                Orbit(90);
+                Vector3 vEnd = view.transform.position - before;
+                vStart.y = vEnd.y = 0;
+                if (Vector3.Angle(vStart, vEnd) < 179.9f)
+                    throw new InvalidOperationException("Camera orbit failed with monsters active.");
+                Orbit(0);
+                Debug.Log($"MONSTER_TEST MAP_B_VISIBLE user={authTestUser} monsters={monsters.Count} monsterSprites={CountMonsterSprites()} ids={monsterIdentitySummary}");
+                monsterStageTime = Time.time;
+                monsterStage = 5;
+                break;
+
+            case 5:
+                float maxTravel = 0f;
+                foreach (var m in monsters.Values)
+                    if (m.TotalVisualTravel > maxTravel) maxTravel = m.TotalVisualTravel;
+                if (maxTravel > 0.35f && Time.time - monsterStageTime > 1.0f)
+                {
+                    Debug.Log($"MONSTER_TEST MAP_B_MOVED user={authTestUser} maxTravel={maxTravel:F2} monsterSprites={CountMonsterSprites()}");
+                    link.Walk("Map_B", generation, new Vector3(map.Gate.X, 0f, map.Gate.Y));
+                    monsterStage = 6;
+                }
+                break;
+
+            case 6:
+                if (map != null && map.Id == "Map_A" && generation == 2)
+                {
+                    Debug.Log($"MONSTER_TEST PASS user={authTestUser} ids={monsterIdentitySummary} backInMapAMonsters={monsters.Count} monsterSprites={CountMonsterSprites()} localSprites={CountLocalSprites()}");
+                    monsterStage = 7;
+                    Application.Quit();
+                }
+                break;
+        }
+    }
+
     private System.Collections.IEnumerator Capture(int step)
     {
         var target = RenderTexture.GetTemporary(Screen.width, Screen.height, 24);
@@ -979,7 +1204,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             Vector3 pos = player.transform.position;
             GUI.Label(new Rect(22, 40, 210, 22), $"{map.Id}  X {pos.x:F2}  Z {pos.z:F2}");
-            GUI.Label(new Rect(22, 60, 210, 20), $"Peers in map: {remotes.Count}");
+            GUI.Label(new Rect(22, 60, 214, 20), $"Peers: {remotes.Count}   Monsters: {monsters.Count}");
 
             var gate = view.WorldToScreenPoint(pad.position);
             if (gate.z > 0f)
@@ -990,6 +1215,9 @@ public sealed class PrototypeWorld : MonoBehaviour
 
             foreach (var remote in remotes.Values)
                 DrawNameplate(remote.VisualPosition, remote.Tag);
+
+            foreach (var monster in monsters.Values)
+                DrawNameplate(monster.VisualPosition, $"{monster.DisplayName} #{monster.EntityId} [{MonsterProtocol.FormatAiState(monster.AiState)}]");
         }
 
         if (!link.LegacyAutoSync && screenState == ClientScreenState.InWorld)

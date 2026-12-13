@@ -31,6 +31,9 @@ public enum NetworkEventKind
     SnapEnd,
     Update,
     Despawn,
+    MonsterSpawn,
+    MonsterUpdate,
+    MonsterDespawn,
     LegacyPos,
     MoveRejected,
     AuthRequired,
@@ -48,6 +51,8 @@ public sealed class NetworkEvent
     public CharacterSummary Character { get; }
     public WorldEntryNotice WorldEntry { get; }
     public CharacterStatsSnapshot Stats { get; }
+    public MonsterSnapshot Monster { get; }
+    public MonsterDespawnNotice MonsterDespawn { get; }
     public string Code { get; }
     public int Count { get; }
     public int MaxSlots { get; }
@@ -62,6 +67,8 @@ public sealed class NetworkEvent
         CharacterSummary character = null,
         WorldEntryNotice worldEntry = null,
         CharacterStatsSnapshot stats = null,
+        MonsterSnapshot monster = null,
+        MonsterDespawnNotice monsterDespawn = null,
         string code = null,
         int count = 0,
         int maxSlots = 0)
@@ -75,6 +82,8 @@ public sealed class NetworkEvent
         Character = character;
         WorldEntry = worldEntry;
         Stats = stats;
+        Monster = monster;
+        MonsterDespawn = monsterDespawn;
         Code = code;
         Count = count;
         MaxSlots = maxSlots;
@@ -101,6 +110,9 @@ public sealed class NetworkEvent
     public static NetworkEvent CreateSnapEnd(SnapshotHeader header) => new NetworkEvent(NetworkEventKind.SnapEnd, snapHeader: header);
     public static NetworkEvent CreateUpdate(EntitySnapshot entity) => new NetworkEvent(NetworkEventKind.Update, entity: entity);
     public static NetworkEvent CreateDespawn(DespawnNotice notice) => new NetworkEvent(NetworkEventKind.Despawn, despawn: notice);
+    public static NetworkEvent CreateMonsterSpawn(MonsterSnapshot monster) => new NetworkEvent(NetworkEventKind.MonsterSpawn, monster: monster);
+    public static NetworkEvent CreateMonsterUpdate(MonsterSnapshot monster) => new NetworkEvent(NetworkEventKind.MonsterUpdate, monster: monster);
+    public static NetworkEvent CreateMonsterDespawn(MonsterDespawnNotice notice) => new NetworkEvent(NetworkEventKind.MonsterDespawn, monsterDespawn: notice);
     public static NetworkEvent CreateLegacyPos(string line) => new NetworkEvent(NetworkEventKind.LegacyPos, code: line);
     public static NetworkEvent CreateMoveRejected() => new NetworkEvent(NetworkEventKind.MoveRejected);
     public static NetworkEvent CreateAuthRequired() => new NetworkEvent(NetworkEventKind.AuthRequired);
@@ -432,6 +444,21 @@ public sealed class LocalConnection : MonoBehaviour
                 if (WorldProtocol.TryParseDespawn(line, out var despawn))
                 {
                     inbox.Enqueue(NetworkEvent.CreateDespawn(despawn));
+                    continue;
+                }
+                if (MonsterProtocol.TryParseSpawn(line, out var monsterSpawn))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateMonsterSpawn(monsterSpawn));
+                    continue;
+                }
+                if (MonsterProtocol.TryParseUpdate(line, out var monsterUpdate))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateMonsterUpdate(monsterUpdate));
+                    continue;
+                }
+                if (MonsterProtocol.TryParseDespawn(line, out var monsterDespawn))
+                {
+                    inbox.Enqueue(NetworkEvent.CreateMonsterDespawn(monsterDespawn));
                     continue;
                 }
                 if (line.StartsWith("POS ", StringComparison.Ordinal))

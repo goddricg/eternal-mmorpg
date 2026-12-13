@@ -187,3 +187,60 @@ The documentation and Unity template asset notice are on the separate `phase/004
   - Interactive manual inspection of the Debug Stats Panel by SAN and code review by Mew / SAN pending before merging PR #4.
 - **Next Authorized Action**:
   - Mew and SAN review Draft PR #4 (`feature/007a-character-stats`) and SAN verifies the Debug Stats Panel interactively (`.\Tools\Play-Local.ps1 -Players 1` or `-Players 2`). Stop here; do not begin Phase 007-B until SAN grants explicit approval.
+
+## Phase 007-A final acceptance — PASS, 2026-12-13
+
+- **Date / Time**: 2026-12-13 17:50 +07:00
+- **Agent**: Mimi / Antigravity (`Gemini Neon`)
+- **Closure & Merge Confirmation**: SAN confirmed manual QA, approved PR #4 merge and Phase 007-B provisional monster test values (`TestMonster_001`). PR #4 (`feature/007a-character-stats`, including Mew code review fix `20895c92` enforcing `MaxLevel` upper bound in `StatsProtocol.TryParseStats`) was merged cleanly into `main` at `6470cb0321e7f464fc9b87f72eb3691853deb46a` and logged in Google Drive `Development Log` Revision 24.
+
+## Phase 007-B — Monster & AI Foundation (Automated QA PASS & SAN Manual QA PASS; PR Review & Merge Pending), 2026-12-13
+
+- **Date / Time**: 2026-12-13 18:03 +07:00
+- **Agent**: Mimi / Antigravity (`Gemini Neon`)
+- **Current Phase**: Phase 007-B — Monster & AI Foundation
+- **Git Branch**: `feature/007b-monster-ai` (branched from approved `main` `6470cb0321e7f464fc9b87f72eb3691853deb46a`)
+- **Monster Architecture Decisions (`docs/ADR-001.md`, `docs/ADR-003.md`)**:
+  - **Three-Layer Separation**: Static `MonsterDefinition` / `MonsterCatalog` / `MonsterSpawnConfig` / `MonsterSpawnCatalog` in pure `.NET Standard 2.1` (`Shared/Monsters.cs`, zero Unity API), server-authoritative runtime `MonsterInstance` & `MonsterManager` (`Server/Monsters/*`), and transient world-only lifecycle (zero persistence into SQLite character tables).
+  - **Disjoint Entity IDs & Typed Wire Contracts**: Monster Entity IDs start at `100001` (`MonsterProtocol.EntityIdBase = 100000`), strictly disjoint from player Entity IDs (`1..99999`). Typed messages (`MSPAWN`, `MUPDATE`, `MDESPAWN`) travel over existing TCP v1 and reconcile atomically inside `SNAP_BEGIN..SNAP_END` without altering Phase 003–007-A player contracts.
+  - **Bounded 20 Hz Server FSM AI**: `IDLE`, `WANDER`, and `RETURN` states stepped inside `WorldState` at 20 Hz with bounded per-tick budget (`MaxAiUpdatesPerTick = 64`), deterministic PRNG (`--monster-seed`), finite/map-boundary/gate-avoidance/speed validation, and automatic `RETURN` leash when displaced beyond `WanderRadius`.
+  - **Authority Boundary**: Client-sent monster commands (`MSPAWN`, `MUPDATE`, `MDESPAWN`, `MONSTER_*`, `SPAWN_MONSTER`, `DESPAWN_MONSTER`, `MOVE_MONSTER`, `SET_MONSTER_*`) are rejected with `ERROR AUTH` (unauthenticated) or `ERROR UNAUTHORIZED` (authenticated) and audit-logged (`AUTHZ_DENY monster_cmd`).
+- **Temporary Prototype Test Values (`PROVISIONAL_TEST_VALUE`, NOT locked final balance)**:
+  - Single original prototype monster: `TestMonster_001` (`BaseLevel = 1`, `BaseStats = 4/4/4/2/4/3`, `MaxHP = 120`, `Attack = 12`, `Defense = 4`, `MoveSpeed = 2.2 u/s`, `BehaviorType = PassiveWander`), rendered via original procedural pixel-art sprite (`Client/Assets/MonsterSprite.cs`; zero third-party or RO/TalesWeaver assets).
+  - Prototype test map layout (NOT final world layout): `Map_A` safe zone (`0` monsters); `Map_B` test zone with 2 spawn points (`MapB_Spawn_01` at `(1.5, 2.0)` and `MapB_Spawn_02` at `(3.0, -2.0)`, `SpawnRadius = 0.5`, `WanderRadius = 2.8`, `MaximumInstances = 1` each, `RespawnDelay = 5.0 s`).
+- **Changed Files**:
+  - `Shared/Monsters.cs`
+  - `Server/ServerMetrics.cs`, `Server/Monsters/MonsterInstance.cs`, `Server/Monsters/MonsterManager.cs`, `Server/Player.cs`, `Server/WorldState.cs`, `Server/Program.cs`
+  - `Client/Assets/MonsterSprite.cs` (+ `.meta`), `Client/Assets/MonsterView.cs` (+ `.meta`), `Client/Assets/LocalConnection.cs`, `Client/Assets/PrototypeWorld.cs`
+  - `Tests/phase007b.py`, `docs/ADR-001.md`, `docs/ADR-003.md`, `README.md`, `docs/HANDOFF.md`
+- **Actual Test Evidence**:
+  - `Tools/Publish-Server.ps1`: exit 0, **0 errors / 0 warnings** (`Eternal.Shared.dll` SHA-256 `11FDEB6F084ACAB53C506132D007AB6B79084ADBFDBF14E5375A0E303327717A`, `EternalServer.exe` SHA-256 `791A81BE63E7E5DAC886A3AE781EA18D74286950C9A1FCDF328CB29AF6CB406C`).
+  - Unity `6000.7.0f1` `FoundationBuild.Windows` (`Builds/phase007b-build.log`): `UNITY_BUILD_EXIT=0`, **0 CS errors / 0 CS warnings**; `.meta` files generated and tracked for `MonsterSprite.cs` and `MonsterView.cs`.
+  - `python Tests/phase007b.py`: exit 0 — verified all 19 protocol, lifecycle, security, telemetry, and live 2-client Unity checks (`--monster-seed 42 --monster-idle-ms 300 --monster-respawn-ms 800`): definition & disjoint ID validation (`[100001, 100002]`), valid Map_B spawns & `MaximumInstances` cap (`MONSTER_SPAWN_DENIED`), duplicate prevention, `IDLE`/`WANDER` transitions, `RETURN` leash walking `#100001` home from `(-2.8, 3.8)` to `(1.23, 1.92)` while rejecting OOB/gate pushes, bounded speed (`<= 2.2 u/s`), Map_B bounds & strict Map_A isolation (zero monster packets leaked), 2-client mutual monster visibility, late-joining client live snapshot, controlled despawn/respawn lifecycle (`#100001 gen 1 -> #100003 gen 2`, isolated from Map_A), repeated `Map_A <-> Map_B` crossings with zero ghosts/duplicates, unauthorized monster command rejection (`ERROR AUTH` / `ERROR UNAUTHORIZED` + `AUTHZ_DENY monster_cmd`), player movement compatibility, and live 2-client Unity E2E (`umon_a` & `umon_b` both rendered identical `100001:TestMonster_001:1,100002:TestMonster_001:0`, observed smooth AI travel, passed 180° Q/E orbit, cleared back to `monsters=0 monsterSprites=0` in `Map_A`, 0 exceptions).
+  - Full Regression Suite (#20): `Tests/phase007a.py` PASS (12/12 + Unity `STATS_SYNC`), `Tests/phase006.py` PASS (19/19 + Unity E2E), `Tests/phase005.py` PASS (12/12 + live PIDs 34548/20460, `13->palette 0, 14->palette 1`), `Tests/phase004.py` PASS (`1.002 u / 0.200521 s`, PIDs 5948/44228, 40 transfers), `Tests/phase003.py` PASS (5 rejections + PIDs 36548/26992, 4 sessions, `STOP active=0`).
+  - Secret & Hygiene Scan: `SECRET_HITS=0`; `.git/info/exclude` protecting `/REPO GITHUB & PAT.txt` preserved; zero DB/WAL/SHM/Build/Library/Temp/credential files staged.
+- **Performance Baseline (Small-Scale Prototype Observation — NOT a High-Load Claim)**:
+  - Active 2-player / 2-monster snapshot (`Builds/phase007b-test/server-protocol.log`): `ticks=260`, `tick_avg_ms=0.2293 ms`, `tick_max_ms=8.1700 ms` (initial cold warmup spike), `monsters=2`, `players=2`, `entities=4`, `cpu_ms=562.50 ms` (`cpu_pct=0.36%`), `net_msgs=846` (`monster_msgs=583`), `max_queue_depth=8 / 512`, `slow_drops=0`.
+  - Shutdown summary: `ticks=264`, `tick_avg_ms=0.2457 ms`, `tick_max_ms=8.1700 ms`, `cpu_ms=625.00 ms` (`cpu_pct=0.39%`), `net_msgs=857` (`monster_msgs=592`), `max_queue_depth=8 / 512`, `slow_drops=0`, `STOP active=0`.
+- **Known Issues / Scope Notes**:
+  - Combat, aggro/chase, damage, player death, EXP, level-up, loot, and inventory are intentionally out of scope for Phase 007-B.
+  - All `TestMonster_001` stats and `Map_A` / `Map_B` spawn placements are strictly provisional test values pending future SAN design lock.
+- **SAN Manual QA — PASS (2026-12-13 18:14 +07:00)**:
+  - SAN interactively tested two live Windows client windows via `.\Tools\Play-Local.ps1 -Players 2` (`EternalServer` PID `27088`, clients PIDs `16448` / `40300`) and verified all 5 checks:
+    1. Login to `Map_A`: confirmed safe zone (`Monsters: 0`, zero monsters spawned).
+    2. Crossed to `Map_B` on both clients: observed both `TestMonster_001` instances with matching names, IDs, colors, and live AI states.
+    3. Cross-client synchronization: confirmed monsters moved smoothly and simultaneously across both windows.
+    4. Controls & Camera: confirmed click-to-move and `Q`/`E` 180° camera rotation worked cleanly with directional monster facing and zero input interference.
+    5. Returned to `Map_A`: confirmed zero monsters / zero ghosts remained.
+- **Draft Pull Request #5 (Open & Verified)**:
+  - URL: <https://github.com/goddricg/eternal-mmorpg/pull/5>
+  - Title: `Phase 007-B: Monster & AI Foundation (Draft)`
+  - Branches: `main` (`6470cb0321e7f464fc9b87f72eb3691853deb46a`) ← `feature/007b-monster-ai`
+  - Status: `open`, `draft=true`, `merged=false`
+- **Mew Code Review Fix (`Server/Monsters/MonsterInstance.cs`, `Tests/phase007b.py`)**:
+  - Removed the `RETURN`-state gate-wedge fallback snap to `SpawnPosition` and replaced it with deterministic tangent detour steering (`TryFindGateDetourCandidate`) around `Map.Gate` while preserving `step <= budget` (`dt * MoveSpeed`) on every tick.
+  - Removed `ArrivalEpsilon` movement-budget overshoot snaps in `AdvanceTowardTarget()` and `StepAi()` so every substep strictly satisfies `step <= Math.Min(MaxSubstep, Math.Min(budget, dist))`.
+  - Added per-simulation-tick displacement assertions during both `WANDER` (`max_step = 0.1390 u`) and gate-avoiding `RETURN` from `(-6.5, -0.4)` behind `Map_B` gate to `(1.23, 1.76)` (`78` continuous frames, `max_step = 0.1401 u`, zero teleport, zero gate entry).
+  - Re-verified `Tools/Publish-Server.ps1` (0 err/0 warn), `Tests/phase007b.py` PASS, `Tests/phase007a.py` PASS, `Tests/phase006.py` PASS, and `Tests/phase005.py` PASS (PIDs `9500`/`1596`).
+- **Next Authorized Action**:
+  - Mew reviews Draft PR #5 (<https://github.com/goddricg/eternal-mmorpg/pull/5>; Automated QA 20/20 PASS + SAN Manual QA 5/5 PASS) and await explicit SAN approval before merging PR #5 into `main`. Stop at Phase 007-B; do NOT start Phase 007-C (Combat System) until SAN grants explicit approval.

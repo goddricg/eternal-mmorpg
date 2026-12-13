@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Eternal.Server;
+using Eternal.Server.Monsters;
 using Eternal.Server.Persistence;
 using Eternal.Server.Security;
 using Eternal.Shared;
@@ -13,6 +14,9 @@ bool allowLegacyUnauth = Array.IndexOf(args, "--allow-legacy-unauth") >= 0;
 string dbPath = OptionValue(args, "--db", Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Data", "eternal-dev.db")));
 int autosaveMs = ParsePositiveIntOption(args, "--autosave-ms", 5000);
 int maxCharacterSlots = ParsePositiveIntOption(args, "--max-slots", AccountProtocol.DefaultMaxCharacterSlots);
+int monsterSeed = ParseIntOption(args, "--monster-seed", 202607);
+int? monsterIdleMs = ParseOptionalPositiveIntOption(args, "--monster-idle-ms");
+int? monsterRespawnMs = ParseOptionalPositiveIntOption(args, "--monster-respawn-ms");
 
 // Maintenance CLI commands: --backup <dest> or --restore <src>
 string? backupTarget = OptionalOption(args, "--backup");
@@ -68,6 +72,15 @@ var rateLimiter = new LoginRateLimiter();
 var sessions = new ConcurrentDictionary<Guid, TcpClient>();
 var workers = new List<Task>();
 
+var monsterOptions = new MonsterManagerOptions
+{
+    Seed = monsterSeed,
+    IdleMinSeconds = monsterIdleMs.HasValue ? monsterIdleMs.Value / 1000f : 1.5f,
+    IdleMaxSeconds = monsterIdleMs.HasValue ? monsterIdleMs.Value / 1000f : 3.5f,
+    RespawnDelayOverrideSeconds = monsterRespawnMs.HasValue ? monsterRespawnMs.Value / 1000f : null
+};
+var serverMetrics = new ServerMetrics();
+
 WorldState? worldRef = null;
 var world = new WorldState(Log, (charId, mapId, x, z) =>
 {
@@ -81,13 +94,13 @@ var world = new WorldState(Log, (charId, mapId, x, z) =>
     {
         Log($"PERSIST_ERROR transfer char={charId:N} {e.Message}");
     }
-});
+}, monsterOptions, serverMetrics);
 worldRef = world;
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
 try { listener.Start(); }
 catch (SocketException e) { Console.Error.WriteLine($"BIND_FAILED {e.SocketErrorCode}"); return 1; }
-Log($"LISTEN {endpoint} mode={(allowLegacyUnauth ? "LEGACY_TEST" : "AUTH_ENFORCED")}");
+Log($"LISTEN {endpoint} mode={(allowLegacyUnauth ? "LEGACY_TEST" : "AUTH_ENFORCED")} monsters={world.ActiveMonsterCount} seed={monsterSeed}");
 
 if (Console.IsInputRedirected)
 {
@@ -100,6 +113,34 @@ if (Console.IsInputRedirected)
             {
                 shutdown.Cancel();
                 break;
+            }
+            if (line == "metrics")
+            {
+                Log(world.FormatMetricsSummary());
+                continue;
+            }
+            if (line.StartsWith("mdespawn ", StringComparison.Ordinal))
+            {
+                if (int.TryParse(line.Substring(9).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int mid))
+                    world.TryAdminDespawnMonster(mid);
+                continue;
+            }
+            if (line.StartsWith("mspawn ", StringComparison.Ordinal))
+            {
+                world.TryAdminSpawnSlot(line.Substring(7).Trim());
+                continue;
+            }
+            if (line.StartsWith("mpush ", StringComparison.Ordinal))
+            {
+                var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length == 4 &&
+                    int.TryParse(p[1], NumberStyles.None, CultureInfo.InvariantCulture, out int mid) &&
+                    float.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float mx) &&
+                    float.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float mz))
+                {
+                    world.TryAdminDisplaceMonster(mid, mx, mz);
+                }
+                continue;
             }
             if (line.StartsWith("backup ", StringComparison.Ordinal))
             {
@@ -194,6 +235,7 @@ finally
     try { store.Checkpoint(); }
     catch (PersistenceException e) { Log($"PERSIST_ERROR checkpoint {e.Message}"); }
 
+    Log(world.FormatMetricsSummary());
     Log($"STOP active={sessions.Count}");
 }
 return 0;
@@ -465,6 +507,7 @@ async Task Serve(TcpClient peer)
                         message == Snapshot ||
                         message == StatsProtocol.GetStatsVerb ||
                         StatsProtocol.IsForbiddenClientStatMutation(message) ||
+                        MonsterProtocol.IsForbiddenClientMonsterCommand(message) ||
                         message == AccountProtocol.CharListVerb ||
                         message == AccountProtocol.EnterWorldVerb ||
                         message == AccountProtocol.LeaveWorldVerb ||
@@ -684,6 +727,13 @@ async Task Serve(TcpClient peer)
                         continue;
                     }
 
+                    if (MonsterProtocol.IsForbiddenClientMonsterCommand(message))
+                    {
+                        Log($"AUTHZ_DENY monster_cmd {id:N} account={authAccount.AccountId:N}");
+                        Send(stream, Unauthorized);
+                        continue;
+                    }
+
                     if (message == State || message == Snapshot || message == Sync ||
                         message == StatsProtocol.GetStatsVerb ||
                         message.StartsWith("MOVE ", StringComparison.Ordinal))
@@ -725,6 +775,13 @@ async Task Serve(TcpClient peer)
                 if (StatsProtocol.IsForbiddenClientStatMutation(message))
                 {
                     Log($"AUTHZ_DENY stat_modify {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
+                    inWorldPlayer.Enqueue(Unauthorized);
+                    continue;
+                }
+
+                if (MonsterProtocol.IsForbiddenClientMonsterCommand(message))
+                {
+                    Log($"AUTHZ_DENY monster_cmd {id:N} account={authAccount.AccountId:N} char={inWorldPlayer.CharacterId:N}");
                     inWorldPlayer.Enqueue(Unauthorized);
                     continue;
                 }
@@ -855,6 +912,24 @@ static int ParsePositiveIntOption(string[] argv, string key, int fallback)
     if (raw == null) return fallback;
     if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int v) || v <= 0)
         throw new ArgumentException($"Expected positive integer for {key}.");
+    return v;
+}
+
+static int? ParseOptionalPositiveIntOption(string[] argv, string key)
+{
+    string? raw = OptionalOption(argv, key);
+    if (raw == null) return null;
+    if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int v) || v <= 0)
+        throw new ArgumentException($"Expected positive integer for {key}.");
+    return v;
+}
+
+static int ParseIntOption(string[] argv, string key, int fallback)
+{
+    string? raw = OptionalOption(argv, key);
+    if (raw == null) return fallback;
+    if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+        throw new ArgumentException($"Expected integer for {key}.");
     return v;
 }
 
