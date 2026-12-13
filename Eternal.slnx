@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/Server/">
+    <Project Path="Server/EternalServer.csproj" />
+  </Folder>
+  <Folder Name="/Shared/">
+    <Project Path="Shared/Eternal.Shared.csproj" />
+  </Folder>
+</Solution>
