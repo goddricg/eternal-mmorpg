@@ -75,6 +75,7 @@ Repository audit covered all seven reachable commits and 121 unique reachable bl
 Asset inventory found Unity project configuration, C# prototype code and Unity's URP tutorial content; no Ragnarok Online art, audio or model files were found in tracked files. The only tracked image is the URP template icon. Its source archive includes a Unity Companion License notice. The missing notice is now recorded in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). The MCP package is referenced at a pinned upstream tag/commit and is not vendored.
 
 To continue, create the requested empty private repository at <https://github.com/new> while signed in as `goddricg`; leave README, license and `.gitignore` initialization unchecked so the remote starts empty. Then restore the GitHub browser window or tell Mew when the empty repository exists. Verify the private visibility and `main` default branch before adding `origin`. Push the approved `039b2639f52a83e82f51f1a299f40b00fd6e1dde` gameplay checkpoint without force; confirm the remote SHA and visibility. Use separate agent branches and Pull Requests for follow-up work. Phase 005 remains unauthorized.
+
 ## Phase 004-A — Private GitHub integration completed, PASS, 2026-12-13
 
 This entry supersedes the earlier blocked preflight above; the block was resolved after SAN created the repository and Git Credential Manager authenticated Git operations. Verified repository URL: <https://github.com/goddricg/eternal-mmorpg>. GitHub metadata reports `visibility=private`, `default_branch=main`, and push/admin permission for `goddricg`.
@@ -82,3 +83,44 @@ This entry supersedes the earlier blocked preflight above; the block was resolve
 Local `origin` is `https://github.com/goddricg/eternal-mmorpg.git`. The repository was empty before the first push. Pushed only the SAN-approved Phase 004 gameplay checkpoint `039b2639f52a83e82f51f1a299f40b00fd6e1dde` to `refs/heads/main` with a normal non-force push. `git ls-remote` read back the same SHA at remote `main`; GitHub metadata confirms `main` remains the default branch. No Build, Library, Temp, Logs, credentials or untracked local files were pushed.
 
 The documentation and Unity template asset notice are on the separate `phase/004a-github-integration` branch. For Codex, Antigravity and Mew Dot handoffs, branch from the latest `main`, push each agent's work branch, and open a Pull Request targeting `main`. SAN reviews and approves before merging. No branch protection settings were changed. Draft Pull Request #1 is open for SAN review and remains unmerged. Phase 005 has not started.
+
+## Agent Handoff — Mew (Codex) to Mimi (Antigravity), 2026-12-13
+
+- **Date / Time**: 2026-12-13 14:30 +07:00
+- **Agent**: Mimi / Antigravity (takeover from Mew / Codex; single-writer rule enforced on `D:\Eternal MMORPG`)
+- **Verified Checkpoint Before Takeover**:
+  - `main` and `origin/main`: `039b2639f52a83e82f51f1a299f40b00fd6e1dde` (clean)
+  - Draft PR #1 (`phase/004a-github-integration`, `origin/phase/004a-github-integration`): `80dc80e66549a81100f1cfa6c9c5130419835aed` (touches only `THIRD-PARTY-NOTICES.md` and `docs/HANDOFF.md`; left untouched and unmerged pending SAN approval)
+  - Local `.git/info/exclude` rule protecting `/REPO GITHUB & PAT.txt` preserved and credential file unopened.
+  - Native Antigravity `unityMCP` verified against `D:/Eternal MMORPG/Client` (`Unity 6000.7.0f1`, `StandaloneWindows64`, active scene `Bootstrap`, `rootCount=0`, `isDirty=false`, `read_console` 0 errors); zero changes to Codex config.
+  - Toolchain verified via `Tools/Enter-Development.ps1`: `.NET SDK 10.0.400`, `Python 3.11.9`, `uvx 0.13.15`.
+  - **Preflight Regression on `feature/005-multiplayer` (branched from `main` `039b2639`)**: `python Tests/phase003.py` exit 0 (4 distinct sessions across PIDs 24476/29872) and `python Tests/phase004.py` exit 0 (speed 1.0028 in 0.20076s; PIDs 47396/10188 completed 20 transfers each).
+  - **Drive Access Resolution**: Connected `goddricg@gmail.com` to Antigravity `gdrive` plugin, verified `Game Design Record`, `Development Roadmap`, and `Development Log` (Revision 16 → 17) directly against repository state.
+
+## Phase 005 — Multiplayer & World State (Automated QA PASS), 2026-12-13
+
+- **Date / Time**: 2026-12-13 14:47 +07:00
+- **Agent**: Mimi / Antigravity
+- **Current Phase**: Phase 005 — Multiplayer & World State
+- **Git Branch / Implementation Commit SHA**: `feature/005-multiplayer` (base `main` `039b2639f52a83e82f51f1a299f40b00fd6e1dde`, implementation commit `041773916ddf7b792286163579953154495d5617`)
+- **Completed Work**:
+  - **Authoritative World State (`Server/WorldState.cs`, `Server/Player.cs`, `Server/Program.cs`)**: Lock-guarded `WorldState` owning monotonic `EntityId`, session-to-entity mapping, short tags (`E<id>-<session4>`), per-map membership, movement state, and 20 Hz (`50 ms`) simulation tick + on-demand stepping for exact Phase 004 timing compatibility. Per-client bounded FIFO outbound channels (`Channel<string>`, capacity 512) isolate slow/stalled clients.
+  - **Backward-Compatible TCP v1 Sync Protocol (`Shared/Protocol.cs`, `Shared/WorldProtocol.cs`, `docs/ADR-001.md`)**: Preserves `HELLO 1`, `WELCOME`, `PING`/`PONG`, `BYE`, `STATE`, and `MOVE` Base Mode verbatim; adds opt-in `SYNC 1`, `SNAPSHOT`, and map-scoped `SELF`, `MAP`, `SNAP_BEGIN`, `SPAWN`, `SNAP_END`, `UPDATE`, and `DESPAWN` (`MAP`/`DISCONNECT`/`TIMEOUT`/`LOST`/`INVALID`) messages with monotonic server `<tick>`.
+  - **Unity Remote Rendering & Smooth Interpolation (`Client/Assets/LocalConnection.cs`, `PrototypeWorld.cs`, `RemotePlayerView.cs`, `Traveler.cs`)**: Dedicated full-duplex TCP reader/writer with main-thread event queue; deterministic per-entity color palettes (consistent across every client window) plus local ground highlight ring; zero input/colliders on remotes; smooth dead-reckoning + exponential visual interpolation; immediate deactivation before `Destroy()` to eliminate 1-frame despawn ghosts; atomic snapshot reconciliation on map entry; floating entity nameplates and compact peer counter; optional `-Players 2` parameter in `Tools/Play-Local.ps1`.
+  - **Automated QA (`Tests/phase005.py`)**: Full protocol + security + lifecycle suite plus live two-instance compiled Unity Windows client multiplayer choreography (`--mp-test --mp-role A|B`).
+
+## Phase 005 final acceptance — PASS, 2026-12-13
+
+- **Date / Time**: 2026-12-13 15:41 +07:00
+- **Agent**: Mimi / Antigravity
+- **SAN Manual QA**: SAN tested two live Windows player windows via `Tools/Play-Local.ps1 -Players 2` (`EternalServer` PID 34348, clients PIDs 36052/29876) and confirmed real-time mutual visibility and synchronized movement, identifying one visual identity issue where palette color followed local-vs-remote perspective instead of player entity identity.
+- **Per-Player Identity Fix (`46dd2f3`)**: Refactored `Traveler.cs`, `RemotePlayerView.cs`, and `PrototypeWorld.cs` so each player's visual color palette is deterministically bound to their server `EntityId` across every connected client (4 palettes) while marking the local traveler with a ground ring and `You [...]` nameplate; extended `Tests/phase005.py` to assert cross-client palette equality (`13 -> palette 0`, `14 -> palette 1` identically on both windows).
+- **Final Pre-Merge Verification**:
+  - Unity batch build `FoundationBuild.Windows`: `Succeeded, errors=0, warnings=0` (`Builds/phase005-identity-build.log`).
+  - `python Tests/phase005.py`: exit 0 — all 12 QA checks + cross-client identity consistency (`PIDs 33528/41968`, `13->palette 0`, `14->palette 1`, `STOP active=0`).
+  - `python Tests/phase004.py`: exit 0 — speed `1.003` u in `0.200730 s`, PIDs 44092/2476 (40 transfers total).
+  - `python Tests/phase003.py`: exit 0 — 5 rejections + PIDs 400/34912 (4 sessions, `STOP active=0`).
+- **PR Merge Sequence (SAN Approved)**:
+  - PR #1 (`phase/004a-github-integration`) merged into `main` at `4ca1503ba592411fec6b22ad63f046c72a10a333`, preserving `THIRD-PARTY-NOTICES.md` and Phase 004-A history.
+  - Merged `origin/main` into `feature/005-multiplayer` preserving 100% of Phase 004-A, `THIRD-PARTY-NOTICES.md`, and Phase 005 records prior to PR #2 merge.
+  - SAN approved Phase 006 and selected **SQLite** (WAL mode behind a provider-swappable persistence layer, per ADR-002) as the local prototype database engine.
