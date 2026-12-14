@@ -60,7 +60,8 @@ internal sealed class AdventureActor
     readonly bool market;
     readonly Transform[] sockets = new Transform[6];
     readonly SpriteRenderer[] parts = new SpriteRenderer[7];
-    double startTime;
+    double startTime, combatUntil;
+    bool combatIdle;
     int sector = -1;
     bool neutral;
     public bool Walking { get; private set; }
@@ -104,11 +105,17 @@ internal sealed class AdventureActor
     public void SetLayerVisible(int index, bool visible) => parts[index].gameObject.SetActive(visible);
     public void ReplaceLayer(int index, Sprite sprite) => parts[index].sprite = sprite;
 
+    // Visual feedback only. Repeated server damage events extend the same loop.
+    public void NoteCombat(double now) => combatUntil = now + 2;
+    public void ClearCombat() => combatUntil = 0;
+
     public void Draw(int direction, bool moving, double now)
     {
-        if (moving != Walking)
+        bool breathing = !moving && now < combatUntil;
+        if (moving != Walking || combatIdle != breathing)
         {
             Walking = moving;
+            combatIdle = breathing;
             startTime = now;
         }
         var rig = Data;
@@ -128,7 +135,9 @@ internal sealed class AdventureActor
             }
         }
         var clip = rig.animations[Walking ? 1 : 0];
-        Frame = (int)Math.Floor(Math.Max(0, now - startTime) * clip.fps) % clip.count;
+        Frame = Walking || combatIdle
+            ? (int)Math.Floor(Math.Max(0, now - startTime) * clip.fps) % clip.count
+            : 0;
         var sprite = clip.frames[row * clip.count + Frame];
         if (body.sprite != sprite) body.sprite = sprite;
         bool layered = Layered;

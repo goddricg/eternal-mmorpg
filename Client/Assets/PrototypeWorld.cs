@@ -320,12 +320,14 @@ public sealed class PrototypeWorld : MonoBehaviour
         localDead = false;
         localHitFlash = 0f;
         localAttackPulse = 0f;
+        adventure?.ClearCombat();
         combatStatusBanner = string.Empty;
         SetVisible(false);
     }
 
     private void SwitchMap(Map next, int seq, Vector3 arrival)
     {
+        adventure?.ClearCombat();
         ClearRemotes();
         ClearMonsters();
         ClearLoot();
@@ -1064,6 +1066,8 @@ public sealed class PrototypeWorld : MonoBehaviour
             return;
         }
         observedDamageEvents++;
+        if (notice.AttackerEntityId == localEntityId || notice.TargetEntityId == localEntityId)
+            adventure.NoteCombat(Time.timeAsDouble);
 
         // Attacker visual pulse
         if (notice.AttackerEntityId == localEntityId)
@@ -1287,6 +1291,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         var rotation = Quaternion.Euler(36, 35 + yaw, 0);
         view.transform.SetPositionAndRotation(player.transform.position - rotation * Vector3.forward * 18, rotation);
         player.transform.rotation = rotation;
+        if (localDead) adventure.ClearCombat();
         adventure.Draw(DirectionalSpriteController.Sector(facing, view.transform.forward, view.transform.right),
             localMoving && !localDead, Time.timeAsDouble);
     }

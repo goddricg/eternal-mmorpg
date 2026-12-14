@@ -106,12 +106,16 @@ internal sealed class RemotePlayerView : IDisposable
 
     public void TriggerHitFlash()
     {
-        if (!disposed) hitFlashTimer = 0.18f;
+        if (disposed) return;
+        adventure.NoteCombat(Time.timeAsDouble);
+        hitFlashTimer = 0.18f;
     }
 
     public void TriggerAttackVisual()
     {
-        if (!disposed) attackPulseTimer = 0.14f;
+        if (disposed) return;
+        adventure.NoteCombat(Time.timeAsDouble);
+        attackPulseTimer = 0.14f;
     }
 
     public void TickVisual(float dt, Camera view)
@@ -151,6 +155,7 @@ internal sealed class RemotePlayerView : IDisposable
         if (shadow != null) shadow.position = next;
 
         renderer.transform.rotation = view.transform.rotation;
+        if (IsDead) adventure.ClearCombat();
         adventure.Draw(DirectionalSpriteController.Sector(facing, view.transform.forward, view.transform.right),
             ServerMoving && !IsDead, Time.timeAsDouble);
 

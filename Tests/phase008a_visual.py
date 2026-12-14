@@ -39,8 +39,9 @@ try:
                         if peer_started is None and b"SPAWN " in wire:
                             peer_started = time.monotonic()
                         if peer_started is not None and peer_step < 8 and time.monotonic()-peer_started >= 1.4*peer_step:
-                            x = -2 if peer_step%2==0 else 2
-                            s.sendall(f"MOVE Redweir_MarketSlice 0 {x} -2\n".encode())
+                            # Park the peer beyond the two diagonal close-ups.
+                            x, z = (0, 3) if peer_step == 7 else (-2 if peer_step % 2 == 0 else 2, -2)
+                            s.sendall(f"MOVE Redweir_MarketSlice 0 {x} {z}\n".encode())
                             peer_step += 1
                         if b"ERROR MOVE" in wire:
                             raise RuntimeError("Peer route rejected")
@@ -73,9 +74,9 @@ for name,expected in [("front","1"),("behind","0.3"),("diagonal","0.3"),("sprite
 print("PASS shots, picks, positions, angles, fading, peer")
 
 if adventure:
-    for check in ("CLIPS PASS","STACK PASS","PEER PASS","LOCAL frames=63 idle=True"):
+    for check in ("CLIPS PASS","STACK PASS","REST PASS","DIAGONALS PASS","PEER PASS","LOCAL frames=63 idle=True"):
         assert "ADVENTURE_"+check in evidence,check
-    for name in ("south-layers","south-idle","peer-walk"):
+    for name in ("south-layers","south-idle","peer-walk","sw-walk","sw-idle","se-walk","se-idle"):
         path=market/(name+".png")
         assert path.stat().st_mtime>=start
         stat=ImageStat.Stat(Image.open(path).convert("L"))

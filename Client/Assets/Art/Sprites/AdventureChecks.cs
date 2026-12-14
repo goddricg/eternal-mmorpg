@@ -12,9 +12,28 @@ internal static class AdventureChecks
         if (!result) throw new InvalidOperationException("ADVENTURE_FAIL " + message);
     }
 
-    static void Capture(string name)
+    internal static void Capture(string name)
     {
         ScreenCapture.CaptureScreenshot(Path.Combine(Application.dataPath,"..",name+".png"));
+    }
+
+    static void VerifyHead(Sprite sprite)
+    {
+        // Read the actual built texture, including Unity's import processing.
+        var request = UnityEngine.Rendering.AsyncGPUReadback.Request(sprite.texture,0);
+        request.WaitForCompletion();
+        Require(!request.hasError,"GPU readback");
+        var pixels = request.GetData<Color32>();
+        int left=128, right=-1;
+        for (int y=0; y<43; y++)
+            for (int x=0; x<128; x++)
+                if (pixels[(127-y)*128+x].a>0)
+                {
+                    left=Math.Min(left,x);
+                    right=Math.Max(right,x);
+                }
+        Debug.Log($"ADVENTURE_HEAD {sprite.name} width={right-left+1}");
+        Require(right-left+1==51, "diagonal head width");
     }
 
     static void VerifyClips(AdventureActor actor)
@@ -24,22 +43,35 @@ internal static class AdventureChecks
         {
             int row = Math.Min(sector,8-sector);
             bool mirror = sector > 0 && sector < 4;
+            actor.ClearCombat();
+            actor.Draw(sector,false,0);
+            actor.Draw(sector,false,.8);
+            Require(actor.Frame==0,"rest pose");
             foreach (bool walk in new[] {false,true})
             {
                 int count = walk ? 6 : 4;
                 int fps = walk ? 9 : 4;
                 string clip = walk ? "Walk" : "Idle";
                 actor.Draw(sector,!walk,0);
+                actor.NoteCombat(1);
                 actor.Draw(sector,walk,1);
                 for (int i=0; i<=count*2; i++)
                 {
+                    if (i==count) actor.NoteCombat(1+(double)i/fps);
                     actor.Draw(sector,walk,1+(i+.001)/fps);
+                    if (sector==7 && i<count) VerifyHead(actor.Current);
                     Require(actor.Current.name == $"{clip}_{directions[row]}_{i%count:00}", "order or timing");
                     Require(actor.Mirrored == mirror, "mirror");
                     actor.Draw(sector,walk,1+(i+.999)/fps);
                     Require(actor.Frame == i%count, "early frame");
                 }
             }
+            actor.Draw(sector,false,2.7);
+            actor.Draw(sector,false,2.99);
+            Require(actor.Frame==1,"combat after walk");
+            actor.Draw(sector,false,4.1);
+            Require(actor.Frame==0,"combat timeout");
+            actor.ClearCombat(); // The live clock may still be behind the simulated one.
             for (int i=0; i<6; i++)
             {
                 Vector2 pt = AdventureActor.Data.anchors[6*row+i];
@@ -86,14 +118,13 @@ internal static class AdventureChecks
         a.ReplaceLayer(5,null);
         a.ShowNeutral(false);
         Debug.Log("ADVENTURE_STACK PASS South only, slots empty");
-        float deadline = Time.realtimeSinceStartup+8;
-        int seen = 0;
-        while (seen!=15 && Time.realtimeSinceStartup<deadline)
+        float deadline = Time.realtimeSinceStartup+1.2f;
+        while (Time.realtimeSinceStartup<deadline)
         {
             yield return new WaitForEndOfFrame();
-            if (!a.Walking && a.Sector==0) seen |= 1<<a.Frame;
+            Require(!a.Walking && a.Sector==0 && a.Frame==0,"stationary Idle");
         }
-        Require(seen==15,"Idle playback");
+        Debug.Log("ADVENTURE_REST PASS stationary and combat timing");
         Capture("south-idle");
         Debug.Log("ADVENTURE_PEER_READY");
         deadline=Time.realtimeSinceStartup+10;

@@ -21,6 +21,7 @@ public static class MarketBuild
     }
     public static void Windows()
     {
+        AdventureImport.Verify();
         var scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
         var v=new GameObject("Market").AddComponent<MarketView>();
         v.environment=Make("StylizedEnvShader");

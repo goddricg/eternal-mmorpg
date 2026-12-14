@@ -244,6 +244,7 @@ public sealed class MarketView : MonoBehaviour
         Shader.SetGlobalColor("_ShadowTint",shadow.linear);
         Shader.SetGlobalColor("_WaterColor",river.linear);
         Shader.SetGlobalFloat("_WindStrength",windStrength);
+        Shader.SetGlobalFloat("_MarketSpriteDetail",Mathf.Clamp01((1.1f-zoomRatio)*10f)*.22f);
         foreach(var a in actors.Values)a.Face(cam,scale);
         foreach(var w in walls) w.Probe(cam.transform.position,focus,fade);
     }
@@ -329,13 +330,53 @@ public sealed class MarketView : MonoBehaviour
         Debug.Log("MARKET_ZOOM PASS");
     }
 
+    IEnumerator InspectDiagonals()
+    {
+        SetZoom(-4);
+        yield return new WaitForSecondsRealtime(.5f);
+        foreach (int side in new[]{-1,1})
+        {
+            // Stop short of the foreground tree on the river side.
+            var goal=new Vector3(side,0,-1)*(side<0?3f:1.5f);
+            string label=side<0?"sw":"se";
+            int sector=side<0?7:1;
+            link.Walk(grid.id,0,goal);
+            float deadline=Time.realtimeSinceStartup+5;
+            bool captured=false;
+            while (Vector3.Distance(self.transform.position,goal)>.005f && Time.realtimeSinceStartup<deadline)
+            {
+                yield return new WaitForEndOfFrame();
+                if (!self.Actor.Walking) continue;
+                Debug.Assert(self.Actor.Sector==sector,"Diagonal walk mismatch");
+                if (!captured && self.Actor.Frame==1)
+                {
+                    AdventureChecks.Capture(label+"-walk");
+                    captured=true;
+                }
+            }
+            yield return new WaitForSecondsRealtime(.3f);
+            Debug.Assert(captured && Vector3.Distance(self.transform.position,goal)<.005f &&
+                self.Actor.Sector==sector && !self.Actor.Walking && self.Actor.Frame==0,"Diagonal stop mismatch");
+            AdventureChecks.Capture(label+"-idle");
+            yield return new WaitForSecondsRealtime(.3f);
+            link.Walk(grid.id,0,Vector3.zero);
+            deadline=Time.realtimeSinceStartup+5;
+            while (self.transform.position.magnitude>.005f && Time.realtimeSinceStartup<deadline) yield return null;
+            Debug.Assert(self.transform.position.magnitude<.005f,"Diagonal return mismatch");
+        }
+        SetZoom(0);
+        yield return new WaitForSecondsRealtime(.5f);
+        Debug.Log("ADVENTURE_DIAGONALS PASS SW SE OUT 140%");
+    }
+
     IEnumerator Inspect()
     {
         // Isolate the entire QA route, including startup, from physical mouse input.
         qaMouse=InputSystem.AddDevice<Mouse>();
         yield return new WaitUntil(()=>self);
         yield return null;
-        if(Array.IndexOf(Environment.GetCommandLineArgs(),"--adventure-qa")>=0)
+        bool adventureQA=Array.IndexOf(Environment.GetCommandLineArgs(),"--adventure-qa")>=0;
+        if(adventureQA)
         {
             float savedOrbit=orbit;
             orbit=-35;
@@ -374,8 +415,13 @@ public sealed class MarketView : MonoBehaviour
         yield return null;
         Debug.Assert(Mathf.Abs(orbit-dragged)<.01f && !dragging,"Mouse release mismatch");
         Debug.Log("MARKET_ORBIT PASS");
-        orbit=original;
+        orbit=adventureQA?-35:original;
         yield return InspectZoom();
+        if(adventureQA)
+        {
+            yield return InspectDiagonals();
+            orbit=original;
+        }
         using var draws=ProfilerRecorder.StartNew(ProfilerCategory.Render,"Draw Calls Count");
         using var batches=ProfilerRecorder.StartNew(ProfilerCategory.Render,"Total Batches Count");
         var wait=new WaitForSecondsRealtime(.65f);
