@@ -2216,17 +2216,9 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private System.Collections.IEnumerator Capture(int step)
     {
-        var target = RenderTexture.GetTemporary(Screen.width, Screen.height, 24);
-        var previous = RenderTexture.active;
-        view.targetTexture = target;
+        // Capture the actual URP backbuffer after rendering in the world-test runner.
         yield return new WaitForEndOfFrame();
-        RenderTexture.active = target;
-        var image = new Texture2D(Screen.width, Screen.height, TextureFormat.RGB24, false);
-        image.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0);
-        image.Apply();
-        view.targetTexture = null;
-        RenderTexture.active = previous;
-        RenderTexture.ReleaseTemporary(target);
+        var image = ScreenCapture.CaptureScreenshotAsTexture();
         var folder = System.IO.Path.GetDirectoryName(Application.dataPath);
         string file = $"map-{System.Diagnostics.Process.GetCurrentProcess().Id}-{step}.png";
         System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder, file), image.EncodeToPNG());

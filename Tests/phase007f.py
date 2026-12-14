@@ -289,7 +289,7 @@ with server("main_flow", db_main, ["--loot-seed", "7", "--loot-protect-ms", "220
 
     # #8 Wrong Map rejection: A kills on Map_B, crosses to Map_A, tries PICKUP
     loot3 = kill_until_drop(a, exclude_ids=list(a.loot.keys()))
-    walk_to(a, -5.0, 0.0, within=0.8)
+    # -5.0 is already inside the gate. Await the transfer snapshot directly.
     cross_to_map_a(a)
     expect_pickup_err(a, loot3["id"], "req_map", "WRONG_MAP")
     a.send("GET_INVENTORY")
