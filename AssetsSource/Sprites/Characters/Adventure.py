@@ -65,4 +65,3 @@ for angle in range(5):
         line('#f89c5d',2,x-3,y+2,x,y)
     if angle in (1,3):disk(81,41,4,5,'#d98960')
     img.save(out/f'Adventure{angle}.png')
-

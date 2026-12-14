@@ -18,6 +18,22 @@ Shader "Redweir/Sprite25DLit" {
  #include "Market.hlsl"
  ENDHLSL
  }
- 
+ Pass {
+ Tags { "LightMode"="ShadowCaster" }
+ Cull Off
+ ColorMask 0
+ ZWrite On
+ HLSLPROGRAM
+ #pragma vertex vert
+ #pragma fragment cast
+ #define SPRITE
+ #include "Market.hlsl"
+ half4 cast(V i):SV_Target {
+    clip(SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv).a-.42);
+    return 0;
+ }
+ ENDHLSL
+ }
+
  }
 }

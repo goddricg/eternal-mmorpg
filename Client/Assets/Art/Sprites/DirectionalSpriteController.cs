@@ -12,6 +12,7 @@ public sealed class DirectionalSpriteController : MonoBehaviour
         body=new GameObject("Base").AddComponent<SpriteRenderer>();
         body.transform.SetParent(transform,false);
         body.sharedMaterial=view.sprite;
+        body.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.TwoSided;
         var ground=GameObject.CreatePrimitive(PrimitiveType.Sphere);
         Destroy(ground.GetComponent<Collider>());
         ground.transform.SetParent(transform,false);
@@ -32,6 +33,21 @@ public sealed class DirectionalSpriteController : MonoBehaviour
         forward.y=0;
         float angle=Mathf.Atan2(Vector3.Dot(dir,right),-Vector3.Dot(dir,forward.normalized));
         return (Mathf.RoundToInt(angle*4/Mathf.PI)+8)%8;
+    }
+    public void CheckAngles(Camera cam)
+    {
+        var old=facing;
+        var flat=Vector3.ProjectOnPlane(cam.transform.forward,Vector3.up).normalized;
+        for(int i=0;i<8;i++)
+        {
+            facing=Quaternion.AngleAxis(-45*i,Vector3.up)*-flat;
+            Face(cam,1);
+            Debug.Assert(body.sprite==frames[Mathf.Min(i,8-i)],"Frame mismatch");
+            Debug.Assert((body.transform.localScale.x<0)==(i>=1 && i<=3),"Mirror mismatch");
+            Debug.Assert(Mathf.Abs(body.transform.TransformPoint(Vector3.zero).y)<.001f,"Sole mismatch");
+        }
+        facing=old;
+        Face(cam,1);
     }
     public void Face(Camera cam,float scale)
     {

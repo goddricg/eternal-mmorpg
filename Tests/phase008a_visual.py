@@ -30,11 +30,14 @@ finally:
     fx.stop_server(server,log)
 evidence=(base/"player.log").read_text(encoding="utf-8",errors="replace")
 assert "MARKET_ACTORS 2" in evidence
-assert not any(e in evidence for e in ["Exception:", "Assertion failed", "Did not arrive","Pick mismatch","Shader error"])
-for name in "arrival center right front behind diagonal sprite overview river".split():
+assert not any(e in evidence for e in ["Exception:", "Assertion failed", "Did not arrive","mismatch","Shader error"])
+for name in "arrival center right front behind diagonal sprite overview river crossing lane west".split():
     path=market/(name+".png")
     assert "SHOT "+name+" " in evidence and path.stat().st_mtime>=start
     stat=ImageStat.Stat(Image.open(path).convert("L"))
     assert stat.mean[0]>35 and stat.stddev[0]>15
     shutil.copyfile(path,base/path.name)
-print("PASS shots, picks, positions, peer")
+for name,expected in [("front","1"),("behind","0.3"),("diagonal","0.3"),("sprite","1")]:
+    line=next(v for v in evidence.splitlines() if v.startswith("SHOT "+name+" "))
+    assert " alpha="+expected+" " in line,line
+print("PASS shots, picks, positions, angles, fading, peer")

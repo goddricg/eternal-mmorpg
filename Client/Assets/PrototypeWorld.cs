@@ -2216,9 +2216,15 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private System.Collections.IEnumerator Capture(int step)
     {
-        // Capture the actual URP backbuffer after rendering in the world-test runner.
+        // Wait out the startup fade. A hidden Windows player may have no backbuffer.
+        yield return new WaitForSecondsRealtime(.35f);
         yield return new WaitForEndOfFrame();
         var image = ScreenCapture.CaptureScreenshotAsTexture();
+        if (!image)
+        {
+            Debug.Log("WORLD capture unavailable for hidden player");
+            yield break;
+        }
         var folder = System.IO.Path.GetDirectoryName(Application.dataPath);
         string file = $"map-{System.Diagnostics.Process.GetCurrentProcess().Id}-{step}.png";
         System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder, file), image.EncodeToPNG());

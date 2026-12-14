@@ -197,11 +197,13 @@ public sealed class MarketView : MonoBehaviour
         foreach(var step in new (string name,float x,float z,float yaw)[]{
             ("arrival",0,0,-70),("center",0,0,0),("left",0,0,-90),("right",0,0,90),("front",-3,0,-90),
             ("behind",-3,0,55),("diagonal",-3,0,0),("sprite",-3,0,-70),
-            ("overview",0,3,-77),("river",4,2,-65)})
+            ("overview",0,3,-77),("river",4,2,-65),
+            ("crossing",0,-4,-70),("lane",-9,-4,-70),("west",-9,0,-90)})
         {
             orbit=step.yaw;
             distance=step.name=="sprite"?20:step.name=="overview"?24:22;
             yield return null;
+            self.CheckAngles(cam);
             var goal=new Vector3(step.x,0,step.z);
             var picked=Pick(cam.WorldToScreenPoint(goal));
             Debug.Assert(Vector3.Distance(goal,picked)<.002f,"Pick mismatch");
@@ -220,6 +222,9 @@ public sealed class MarketView : MonoBehaviour
             }
             float coverage=1;
             foreach(var wall in walls)coverage=Mathf.Min(coverage,wall.coverage);
+            var center=cam.WorldToViewportPoint(self.transform.position+Vector3.up*.8f);
+            Debug.Assert(Mathf.Abs(center.x-.5f)<.005f && Mathf.Abs(center.y-.5f)<.005f &&
+                center.z>cam.nearClipPlane && center.z<cam.farClipPlane,"Camera mismatch");
             Debug.Log($"SHOT {step.name} pos={self.transform.position} yaw={35+orbit} dist={distance} alpha={coverage} fps={45/(Time.realtimeSinceStartup-start):F2} cpu={cpu/Math.Max(1,count):F2} gpu={gpu/Math.Max(1,count):F2} draws={draws.LastValue} batches={batches.LastValue} MB={UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()/1048576} size={Screen.width}x{Screen.height} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]} device={SystemInfo.graphicsDeviceName}");
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(Application.dataPath,"..",step.name+".png"));
             yield return wait;

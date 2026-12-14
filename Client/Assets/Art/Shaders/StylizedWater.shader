@@ -18,6 +18,6 @@ Shader "Redweir/StylizedWater" {
  #include "Market.hlsl"
  ENDHLSL
  }
- 
+
  }
 }
