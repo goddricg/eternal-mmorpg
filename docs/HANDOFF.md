@@ -502,7 +502,24 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
   - `python -B -u Tests/phase007_soak.py --duration 1800 --clients 6` (`Builds/phase007qa-soak/tmp2a76dual`): **PASS (`1,800s / 30m`)** — `ticks=36,114`, `tick_avg=0.0452 ms`, `p95=0.1010 ms`, `p99=0.1560 ms`, `max=10.8907 ms`, `overruns=0`, `mem 68.27 -> 63.73 MB` (`peak 69.25 MB`), `cpu=0.44%`, `net_msgs=1,634,612`, `net_q_max=55`, `reward_q_max=3`, `inv_q_max=7`, `slow_drops=0`, `pickups=3,691`, `inv_items=5,921 == claims=5,921`, `kills=3,200`, `char_exp=80,000 == share_exp=80,000`, `integrity_check=ok`, `foreign_key_check=[]`.
   - **Full Regression Suite**: `phase007f.py`, `phase007e.py`, `phase007d.py`, `phase007c.py`, `phase007b.py`, `phase007a.py`, `phase006.py`, `phase005.py`, `phase004.py`, `phase003.py` — **ALL PASS** (`exit 0`).
 - **Next Authorized Action**:
-  - Updated `docs/PHASE-007-QA-REPORT.md` and `docs/HANDOFF.md` with SAN Manual Acceptance `5/5 PASS`; awaiting **explicit SAN Merge approval on PR #10**. Post-merge: sync `main` SHA + `Stable Core Gameplay Baseline` to Development Log, Roadmap, and `docs/HANDOFF.md`, then **STOP** — do NOT start Phase 008 until passing the Customization & Design Approval Gate from SAN and Mew / ChatGPT.
+  - Updated `docs/PHASE-007-QA-REPORT.md` and `docs/HANDOFF.md` with SAN Manual Acceptance `5/5 PASS`; PR #10 approved & merged (see Final Acceptance entry below).
+
+## Phase 007-QA Final Acceptance & Stable Core Gameplay Baseline — CLOSED / MERGED, 2026-12-14
+
+- **Date / Time**: 2026-12-14 12:54 +07:00 (2026-12-14 05:54 UTC)
+- **Final Acceptance Authority**: SAN (Pakawin Sandee) — *APPROVED UPON SUBMISSION* | **Architect / Final Review**: Mew / ChatGPT | **Developer**: Mimi / Antigravity (`Gemini Hydrogen`)
+- **Merged PR #10 (`Ready for review` -> `Merged`)**: [https://github.com/goddricg/eternal-mmorpg/pull/10](https://github.com/goddricg/eternal-mmorpg/pull/10) (`feature/007qa-gameplay-integration` @ `af667fe215db2896b225a78d3935628fdeefd2c3` -> `main`)
+- **Stable Core Gameplay Baseline SHA (`main` Merge Commit)**: **`1754de0730cfe7e8743051554fb7efa05a3de262`** (short: `1754de0`; zero source changes after verified build `f71270e8`)
+- **Verified Acceptance Checklist (All Gates Green, `0` Unresolved P0/P1)**:
+  - **Automated Integration QA** (`Tests/VitalsOrder` + `Tests/phase007qa.py`): **PASS**
+  - **Full Regression Suite** (`phase003.py`–`phase007f.py`, 10/10): **PASS (10/10)**
+  - **30-Minute Endurance Soak** (`Tests/phase007_soak.py --duration 1800 --clients 6`, `tmp2a76dual`): **PASS** (`36,114` ticks, `avg=0.0452 ms`, `p95=0.1010 ms`, `p99=0.1560 ms`, `overruns=0`, `mem 68.27->63.73 MB`, `inv_items=5,921 == claims=5,921`, `char_exp=80,000 == share_exp=80,000`)
+  - **Database Integrity** (`PRAGMA integrity_check=ok`, `PRAGMA foreign_key_check=[]`, 0 dupes): **PASS**
+  - **SAN Manual QA (`.\Tools\Play-Local.ps1 -Players 2`)**: **PASS (5/5)**
+- **Preserved Side Branch (`Phase 008 Art Spec Only`)**: `docs/phase008-art-pipeline` == `origin/docs/phase008-art-pipeline` @ `eb5a005e90e644f6e372c498badbe1d510b5d601` (preserved untouched outside `main`)
+- **Workspace Status & Next Gate — STOP**:
+  - **Phase 007-QA: CLOSED.** Stop editing workspace upon syncing `Development Log` and `Development Roadmap`.
+  - **Phase 008: NOT STARTED.** Do NOT begin Phase 008 implementation until SAN explicitly approves Scope `008-A` and passes the Customization & Design Approval Gate with Mew / ChatGPT.
 
 
 
