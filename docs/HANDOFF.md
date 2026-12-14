@@ -476,4 +476,31 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
 - **Next Authorized Action**:
   - Phase 007-F closed & merged into `main` via PR #9 (`https://github.com/goddricg/eternal-mmorpg/pull/9`). **STOP and await explicit SAN approval before beginning Phase 007-QA or Phase 008.**
 
+## Phase 007-QA — Integrated Gameplay Loop Validation & Stabilization (Automated QA + 300s Soak + Full Regressions PASS; Draft PR Pending SAN Manual QA & Mew Review), 2026-12-14
+
+- **Date / Time**: 2026-12-14 12:00 +07:00 (2026-12-14 05:00 UTC)
+- **Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
+- **Branch & Base Checkpoint**: `feature/007qa-gameplay-integration` from approved `main` **`2bbbd409930a10582c399edd152001bea50f0cfa`**
+- **Mew Code Review Findings Fixed (Root-Cause Verified)**:
+  - **Finding A (Runtime-missing Loot Authorization)**: Split durable claim replay (`TryReplayLootClaim`, strictly read-only returning `NotFound` for untracked `ACTIVE` DB rows) from `CommitLootClaim`; added DB Euclidean distance (`claimerPosX, claimerPosZ, maxPickupRange` vs `world_loot.pos_x, pos_z`) and alive checks (`claimerIsAlive` + `character_stats.current_hp > 0`) inside `BEGIN IMMEDIATE`.
+  - **Finding B (Pickup Expiration vs DB Contention)**: Linearized expiration/protection evaluation inside `CommitLootClaim` via `Func<DateTime>? utcClock` sampled strictly **after** `BeginImmediate(conn)` acquires the exclusive SQLite write lock (eliminating stale pre-lock timestamps).
+  - **Finding C (Pending Operation Ordering)**: Unified `WorldInventory.HandleGetInventory` under a single atomic `lock (gate)` awaiting `pendingByCharacter` + `loading`; added `Player.LastEnqueuedInventoryRevision` monotonic guard on server snapshot/delta enqueues and `notice.Revision < inventoryRevision` rejection in `Client/Assets/PrototypeWorld.cs`.
+  - **Telemetry Upgrade (`Server/ServerMetrics.cs`)**: Added zero-alloc ring P95/P99 tick percentile calculation (`tick_p95_ms`, `tick_p99_ms`), 50 ms budget overruns (`tick_overruns`), and `WorkingSet64` MB (`mem_mb`).
+- **Changed Files**:
+  - `Server/Persistence/Models.cs`, `Server/Persistence/IPersistenceStore.cs`, `Server/Persistence/InventoryPersistence.cs`, `Server/Player.cs`, `Server/ServerMetrics.cs`, `Server/WorldInventory.cs`, `Client/Assets/PrototypeWorld.cs`
+  - `Tests/VitalsOrder/InventoryChecks.cs`, `Tests/combat_fixture.py`, `Tests/phase007qa.py`, `Tests/phase007_soak.py`
+  - `docs/PHASE-007-QA-REPORT.md`, `docs/HANDOFF.md`, `README.md`
+- **Matching Build Hashes (Identical Across All Verified Suites)**:
+  - `Builds/Server/EternalServer.dll`: `5429d2a55a880bed4f5e707b7effaf808af9513eaf19341caa31b365bf118238`
+  - `Builds/Server/Eternal.Shared.dll` == `Client/Assets/Eternal.Shared.dll`: `3a73c9d04b350e6d7f2b90b452e199bdb76cb466297783ba624461ce37ce411d`
+  - `Builds/Client/Eternal_Data/Managed/Assembly-CSharp.dll` (`Builds/phase007qa-build.log`, `0 errors / 0 warnings`): `e48f5d94cb4fbc14224414effef07ee7aa7fc38ef68fa5dd0417632709e30c2e`
+- **Verification & Telemetry Summary (Full Detail in `docs/PHASE-007-QA-REPORT.md`)**:
+  - `dotnet run --project Tests/VitalsOrder`: **PASS** (`0`) — incl. Finding A & B (`280ms` SQLite WAL contention test + exact 30s/45s equality).
+  - `python -B Tests/phase007qa.py` (`Builds/phase007qa-test/tmp_lpbqm3p`): **PASS** (`0`) — full continuous non-resetting DB loop (`#1–#18`), live Finding A/B/C, 6/7-client multiplayer sync, security audit, hard crash recovery, `integrity_check = ok`, and live 2-client Unity `--inv-test` (`0` exceptions).
+  - `python -B -u Tests/phase007_soak.py --duration 300 --clients 6` (`Builds/phase007qa-soak/tmpueu5f9hi`): **PASS (`300s / 5m`)** — `ticks=6120`, `tick_avg=0.0549 ms`, `p95=0.1195 ms`, `p99=0.2289 ms`, `max=10.9701 ms`, `overruns=0`, `mem 54.37 -> 61.17 MB`, `cpu=0.49%`, `net_msgs=278647`, `slow_drops=0`, `pickups=656`, `inv_items=1055 == claims=1055`. *(Minutes `5–30` of 30m target explicitly `NOT_VERIFIED`)*
+  - **Full Regression Suite**: `phase007f.py`, `phase007e.py`, `phase007d.py`, `phase007c.py`, `phase007b.py`, `phase007a.py`, `phase006.py`, `phase005.py`, `phase004.py`, `phase003.py` — **ALL PASS** (`exit 0`).
+- **Next Authorized Action**:
+  - Open Draft PR (`feature/007qa-gameplay-integration` → `main`), sync Google Drive `Development Log` & `Development Roadmap`, and **STOP for SAN Manual QA & Mew Review before merging PR or beginning Phase 008**.
+
+
 

@@ -1,0 +1,90 @@
+# Phase 007-QA — Integrated Gameplay Loop Validation & Stabilization Report
+
+- **Date / Time**: 2026-12-14 12:00 +07:00 (2026-12-14 05:00 UTC)
+- **Developer Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
+- **Architect & Reviewer**: Mew / ChatGPT
+- **Owner / Approver**: SAN (Pakawin Sandee)
+- **Approved Starting `main`**: `2bbbd409930a10582c399edd152001bea50f0cfa` (PR #9 Merged)
+- **Feature Branch**: `feature/007qa-gameplay-integration`
+
+---
+
+## 1. Verified Build & Binary Provenance (100% Identical Across All Runs)
+
+| Artifact | Result / Status | Full SHA-256 Hash |
+| :--- | :--- | :--- |
+| `Builds/Server/EternalServer.dll` (`Publish-Server.ps1`) | **PASS** (`0 errors / 0 warnings`) | `5429d2a55a880bed4f5e707b7effaf808af9513eaf19341caa31b365bf118238` |
+| `Builds/Server/Eternal.Shared.dll` == `Client/Assets/Eternal.Shared.dll` | **PASS / MATCH 100%** | `3a73c9d04b350e6d7f2b90b452e199bdb76cb466297783ba624461ce37ce411d` |
+| `Builds/Client/Eternal_Data/Managed/Assembly-CSharp.dll` (`FoundationBuild.Windows`) | **PASS** (`0 errors / 0 warnings`, [phase007qa-build.log](file:///d:/Eternal%20MMORPG/Builds/phase007qa-build.log)) | `e48f5d94cb4fbc14224414effef07ee7aa7fc38ef68fa5dd0417632709e30c2e` |
+
+---
+
+## 2. Mew Code Review Findings (Root Cause Analysis & Verified Fixes)
+
+| Finding | Priority | Root Cause Identified | Fix Implemented | Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| **A. Runtime-missing Loot Authorization** | **P0** (Fixed) | `WorldInventory.HandlePickupLoot` routed `worldLoot.TryGetActive(...) == false` straight to `CommitLootClaim`, while `CommitLootClaim` did not verify DB Euclidean distance (`pos_x, pos_z`) or DB `current_hp > 0`. An untracked `ACTIVE` DB row could bypass distance/runtime validation. | Split durable replay into read-only `IPersistenceStore.TryReplayLootClaim` (explicitly returning `NotFound` for untracked `ACTIVE` rows without claiming). Also added `claimerPosX, claimerPosZ, maxPickupRange` (`OutOfRange`) and `claimerIsAlive` + `character_stats.current_hp > 0` (`Dead`) inside `CommitLootClaim`'s SQLite `BEGIN IMMEDIATE` transaction (`Models.cs`, `IPersistenceStore.cs`, `InventoryPersistence.cs`, `WorldInventory.cs`). | **PASS** (`InventoryChecks.CheckFindingA_RuntimeMissingAndDbAuth` & live `phase007qa.py` Gate 1 Finding A check) |
+| **B. Pickup Expiration vs DB Contention** | **P1** (Fixed) | `WorldInventory.HandlePickupLoot` captured `DateTime.UtcNow` *before* acquiring `dbLock` / SQLite `BEGIN IMMEDIATE`. Under SQLite writer contention crossing the 30s or 45s boundary, a stale pre-lock timestamp could claim an expired drop. | Replaced raw `utcNow` with `Func<DateTime>? utcClock` evaluated **strictly AFTER `BeginImmediate(conn)` acquires the exclusive SQLite write lock** (exact linearization point for expiration `expiresUtc <= nowUtc` and public unlock `protectedUntilUtc <= nowUtc`). | **PASS** (`InventoryChecks.CheckFindingB_DbContentionLinearization` 280ms held WAL lock + exact 30s/45s equality + `phase007qa.py` Gate 2 900ms live contention) |
+| **C. Pending Operation Ordering** | **P1** (Fixed) | `WorldInventory.HandleGetInventory` released `WorldState.gate` between reading `pendingByCharacter` and assigning `job` (and omitted `loading`); lacked server/client stale-revision guards for out-of-order snapshots vs deltas. | Consolidated `HandleGetInventory` into ONE atomic `lock (gate)` chain awaiting `pendingByCharacter` + `loading`; added monotonic `Player.LastEnqueuedInventoryRevision` in `Server/Player.cs` + `WorldInventory.cs`; added `notice.Revision < inventoryRevision` rejection in `Client/Assets/PrototypeWorld.cs`. | **PASS** (`phase007qa.py` Finding C burst test + `phase007_soak.py` 6,120 ticks `inv_rev_monotonic=True`) |
+
+- **Telemetry Upgrade (`Server/ServerMetrics.cs`)**: Added fixed-ring `8192`-sample P95/P99 tick percentile computation (`tick_p95_ms`, `tick_p99_ms`), 50 ms budget overrun counter (`tick_overruns`), and `WorkingSet64` memory telemetry (`mem_mb`) with zero per-tick allocations.
+
+---
+
+## 3. Master QA Test Matrix
+
+| Suite / Scope | Verdict | Notes / Evidence |
+| :--- | :--- | :--- |
+| `dotnet run --project Tests/VitalsOrder` | **PASS** (exit `0`) | Rewards, Loot (`N=10,000`), Planner, Finding A & B (`280ms` held WAL lock), SQLite trigger rollbacks, restart `CLAIMED` isolation, `v6→v7` migration. |
+| `python -B Tests/phase007qa.py` (Port `47781`) | **PASS** (exit `0`) | Continuous non-resetting DB loop (`#1–#18` + `Finding A/B/C` + `INV_FULL` + Hard Crash + 6/7-client multiplayer + Security + Live 2-client Unity `--inv-test`). |
+| `python -B Tests/phase007_soak.py --duration 300 --clients 6` (Port `47782`) | **PASS (5m/30m)** | Continuous `300s` (`6,120` ticks, 6 concurrent active clients, `0` overruns, `0` slow drops, `1,055 == 1,055` items/claims, `integrity_check=ok`). Remaining `25m` of 30m target marked `NOT_VERIFIED` below. |
+| Full Regression: `phase007f.py` .. `phase003.py` | **ALL PASS** (exit `0`) | All 10 scripts (`007-F`, `007-E`, `007-D`, `007-C`, `007-B`, `007-A`, `006`, `005`, `004`, `003`) passed on identical binaries. |
+| Proposed 30-minute Soak Target (Minutes `5–30`) | **NOT_VERIFIED** | `300s` (`5m 00s`) executed continuously in session (`Tests/phase007_soak.py --duration 1800 --clients 6` ready for long offline run). |
+| SAN Manual Interactive Acceptance on `007-QA` Build | **PENDING** | Awaiting SAN interactive check on updated build + Mew Final Review on Draft PR. |
+
+---
+
+## 4. Database Integrity & Invariants Audit
+
+Verified cleanly after `Tests/VitalsOrder`, `Tests/phase007qa.py` (`qa_continuous.db`, `find_b_live.db`, `sec_full_crash.db`), and `Tests/phase007_soak.py` (`soak.db`):
+- `PRAGMA integrity_check` = **`ok`** (`100%` of databases, including after simulated hard crash `proc.kill()`)
+- `PRAGMA foreign_key_check` = **`[]`** (`0` orphaned rows)
+- `character_inventory WHERE quantity <= 0 OR quantity > 99` = **`0` rows**
+- `character_inventory` slot bounds `slot_index < 0 OR slot_index >= capacity` = **`0` rows**
+- `loot_claims` vs `world_loot` (`state = 'CLAIMED'`) mismatch = **`0` rows** (`1,055` inventory units == `1,055` claimed receipt units after soak)
+
+---
+
+## 5. Stability, Soak & Performance Telemetry (`300s`, 6 Concurrent Clients)
+
+Log source: [soak_server.log](file:///d:/Eternal%20MMORPG/Builds/phase007qa-soak/tmpueu5f9hi/soak_server.log)
+
+| Metric | `t = 15s` | `t = 135s` | `t = 285s` | Final (`300s` Shutdown) | Target / Budget |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Total Simulation Ticks** | `416` | `2,817` | `5,818` | **`6,120`** | 20 Hz |
+| **Tick Avg (ms)** | `0.1321` | `0.0629` | `0.0554` | **`0.0549`** | `<< 50 ms` |
+| **Tick P95 / P99 (ms)** | `0.2995` / `2.0712` | `0.1310` / `0.2995` | `0.1208` / `0.2289` | **`0.1195` / `0.2289`** | `<< 50 ms` |
+| **Tick Max / Overruns (>50 ms)** | `10.9701` / `0` | `10.9701` / `0` | `10.9701` / `0` | **`10.9701` / `0`** | **`0` overruns** |
+| **Memory Working Set (MB)** | `54.37` | `59.11` | `58.34` | **`61.17`** | Stable plateau |
+| **CPU Utilization (%)** | — | — | — | **`0.49%`** | Low overhead |
+| **Outbound Net / Combat Events** | — | — | — | **`278,647` msgs / `6,699` (`21.87/s`)** | `0` slow drops (`qmax 53/512`) |
+| **Pickups / Inv TX Avg / Max** | `27` pickups | `309` pickups | `627` pickups | **`656` pickups / `36.24 ms` / `214.77 ms`** (`qmax 6`) | Off `WorldState.gate` |
+
+---
+
+## 6. Bug Triage & Known Limitations
+
+- **Unresolved P0 Bugs**: **0**
+- **Unresolved P1 Bugs**: **0**
+- **P2 / P3 & Honest Architectural Limitations (Unchanged per Scope)**:
+  1. **Pre-Commit Crash Window**: An ungraceful server crash *before* `CommitKillSettlement` SQLite commit can lose that single uncommitted kill's EXP/loot; a crash *before* `CommitLootClaim` leaves the ground item `ACTIVE` (retryable inside its original lifetime). Once committed, state survives hard crashes (`integrity_check = ok`).
+  2. **Soak Coverage**: `300s` (`5m 00s`, `6` clients) passed cleanly with zero leaks/overruns; full 30-minute endurance (`1,800s`) was not run during session latency (`NOT_VERIFIED`).
+  3. **Provisional Content**: `TestMonster_001`, `TestMaterial_001`/`002`, stats, drop rates, `20` inventory slots, `1.8u` pickup range, and `Map_A`/`Map_B` remain `PROVISIONAL_TEST_VALUE`.
+
+---
+
+## 7. SAN Manual QA Checklist & Phase 008 Readiness
+
+Launch cleanly with `.\Tools\Play-Local.ps1 -Players 2`:
+1. Confirm full end-to-end loop: Register → Create → `Map_A` → `Map_B` → Combat → EXP/Lv 2 (`165/165 HP`, `65/65 SP`) → Ground Loot (`Item Name` only, silent public window) → Cute Animated Hand Cursor on hover & click → Pickup → Inventory (`I` / tooltip / merge) → Owner lock `"ไม่สามารถเก็บไอเท็มได้"` on non-owner → Death/Respawn (0 item loss) → Logout/Restart/Relogin.
+2. **Phase 008 Readiness Recommendation**: **READY FOR PHASE 008** (Core Loop Baseline stable, zero P0/P1 findings, full regressions & invariants green) **pending SAN Manual QA acceptance & Mew Draft PR approval**.
