@@ -543,3 +543,11 @@ Review build source 6da9d21 supersedes a89a077. Use Tools/Play-Market-Review.cmd
 ### 008-A • SAN manual and visual QA passed • 14 Dec 2026 ICT
 
 SAN accepted the revised Redweir market preview, including ground-click feedback, wheel zoom and reset. This closes the pending SAN playtest above. The reviewed runtime is 6da9d21. See docs/QA-008A.md for scope and evidence. Keep [PR #11](https://github.com/goddricg/eternal-mmorpg/pull/11) in draft for final review with SAN and Mew / ChatGPT. Hold merge and 008-B until explicitly approved.
+
+### 008-A final handoff, 14 December 2026 ICT
+
+SAN accepted the Windows Market-Review visuals and controls. SAN also confirmed the Mew / ChatGPT review and authorized closure on passing the final checks. The approved visual and technical baseline is the tree merged by [PR #11](https://github.com/goddricg/eternal-mmorpg/pull/11) into main. The tested source is 325304785a07175b77b263249a584f2857154bab. The closure commit changes only this handoff, the [Phase 008 specification](PHASE-008-ART-MAP-PIPELINE.md) and the [QA evidence](QA-008A.md). The Development Log records the verified merge SHA.
+
+Preserve Redweir's one-street scale, original Adventure sprite, palette, lighting, obstruction fade, 180° right-drag camera, left-click gold ground pulse, wheel zoom and reset, north-up minimap and server-authoritative walkability. See §6 of the specification for the mouse standard. The earlier Q/E rule remains historical for the market. Use the existing isolated [market launcher](PHASE-008A-MARKET.md) for review. Keep Bootstrap gameplay and saved accounts separate.
+
+Blender 5.3.1 background export and import passed. Unity MCP runtime, VRAM usage and batch counts remain unverified. Retain the Windows player evidence for comparisons. Stop here. 008-B requires SAN's Customization & Design Approval Gate for Character Sprite, Animation and Layered Paperdoll.

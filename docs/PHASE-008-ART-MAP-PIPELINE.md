@@ -117,3 +117,25 @@ Upgrades [Shared/Map.cs](../Shared/Map.cs) and client rendering in [PrototypeWor
    - Author original `128×128` 8-dir anime-shaded sheets (`Adventure`, starter mob, ground loot) in `AssetsSource/`; integrate `Body + Hair + Weapon` layers and server-driven `Idle/Walk/Attack/Hit/Dead` animations with Phase `007` protocol compatibility.
 3. **`008-C` — Full Redweir Town Assembly & Navigation Parity**:
    - Assemble the approved Top-View Redweir layout (South Gate → Central Market → NE Academy & Training Yard → East Harbor) with riverfront stylized water, foliage sway, baked lightmaps, and multi-client multiplayer/combat/loot verification inside the 3D town.
+
+## 6. Approved 008-A addendum, 14 December 2026
+
+This amendment supersedes the Q/E binding in §4.2 for the Phase 008 market. It records the mouse controls accepted in Market-Review (6da9d21) and retained in 3253047. It leaves the earlier Bootstrap maps unchanged.
+
+| Mouse action | Approved behavior |
+|---|---|
+| Left-click ground inside the map bounds | Send a walk request. A gold pulse marks the click for 0.56 s. The server validates bounds, obstacles and the complete path. |
+| Hold right and drag horizontally | Orbit through 180° total, limited to ±90° around the 35° yaw reference. Default sensitivity is 0.25° per horizontal pixel. |
+| Scroll up | Increase apparent size from 100% to 150% in steps of 10 percentage points. |
+| Scroll down | Increase visible width from 100% to 180% in steps of 10 percentage points. |
+| Press the wheel | Restore the 100% view at 22 units. Pitch stays at 36° and vertical FOV at 24° throughout zoom. |
+
+The north-up minimap uses the shared walkability grid. It blocks ground clicks, wheel controls and starting an orbit over the panel. Right-drag suppresses movement clicks. Preserve the approved scale, palette, light, riverbank, foliage, fade, sprite grounding and movement feel. The approved area is one market street.
+
+### 6.1 Workstation tooling
+
+The verified local Blender version is 5.3.1 (build 6dba84d904e6), installed by Mimi. This updates the 4.x tooling reference in §2 for the current workstation. A factory-default background CLI test exported a two-unit cube to binary FBX and GLB and imported each into an empty scene. Each produced one mesh with the original dimensions. Probe outputs remain outside the art tree. No production mesh was substituted.
+
+### 6.2 Next approval
+
+008-B remains on hold until SAN passes the Customization & Design Approval Gate for Character Sprite, Animation and Layered Paperdoll.
