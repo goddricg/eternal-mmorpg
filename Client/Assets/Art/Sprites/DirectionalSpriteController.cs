@@ -1,0 +1,46 @@
+using UnityEngine;
+
+public sealed class DirectionalSpriteController : MonoBehaviour
+{
+    SpriteRenderer body;
+    Sprite[] frames;
+    Vector3 facing=Vector3.back, target;
+    public void Init(MarketView view,Vector3 pos)
+    {
+        transform.position=target=pos;
+        frames=view.frames;
+        body=new GameObject("Base").AddComponent<SpriteRenderer>();
+        body.transform.SetParent(transform,false);
+        body.sharedMaterial=view.sprite;
+        var ground=GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        Destroy(ground.GetComponent<Collider>());
+        ground.transform.SetParent(transform,false);
+        ground.transform.localPosition=Vector3.up*.009f;
+        ground.transform.localScale=new Vector3(.74f,.014f,.46f);
+        ground.GetComponent<Renderer>().sharedMaterial=view.environment;
+        var props=new MaterialPropertyBlock();
+        props.SetFloat("_ContactShadow",1);
+        ground.GetComponent<Renderer>().SetPropertyBlock(props);
+    }
+    public void Receive(Vector3 p)
+    {
+        if((p-target).sqrMagnitude>.00001f) facing=(p-target).normalized;
+        target=p;
+    }
+    public static int Sector(Vector3 dir,Vector3 forward,Vector3 right)
+    {
+        forward.y=0;
+        float angle=Mathf.Atan2(Vector3.Dot(dir,right),-Vector3.Dot(dir,forward.normalized));
+        return (Mathf.RoundToInt(angle*4/Mathf.PI)+8)%8;
+    }
+    public void Face(Camera cam,float scale)
+    {
+        transform.position=Vector3.MoveTowards(transform.position,target,Time.deltaTime*6);
+        var t=cam.transform;
+        int s=Sector(facing,t.forward,t.right);
+        body.sprite=frames[s<=4?s:8-s];
+        bool mirror=s>0 && s<4;
+        body.transform.rotation=t.rotation;
+        body.transform.localScale=new Vector3(mirror?-scale:scale,scale,scale);
+    }
+}
