@@ -566,3 +566,9 @@ SAN accepted 008-B1 with the [approval addendum](008B1-APPROVAL-ADDENDUM.md) and
 Use the local **Builds/008b-fix/Compare-Adventure.html** to inspect the paired SW and SE captures and the front at 100% and IN 150%. Launch **Builds/008b-fix/Play-Adventure-1.cmd** for an interactive check or close it before using Play-Adventure-2.cmd. The older 008b/final folder remains the original review build.
 
 Review source 6ee5489 and [updated evidence](QA-008B.md). In the new build F8 returns to a stationary pose. The four-frame Idle is reserved for recent combat events. Both lower diagonals use the resting head in the six imported walking textures. Keep the original assets intact. Confirm only the revised behavior with SAN, especially the join at the scarf and readability during movement. There is no new feature approval or permission to merge.
+
+## 008-B2B · v2.0 Windows review
+
+Use [the B2B report](QA-008B2B.md) and the local folder `Builds/008b2b`. Open Review-008B2.html to compare the captures or use Play-Adventure-1.cmd and Play-Adventure-2.cmd one at a time. The review default is 512 Bilinear. F6, F7 and F9 select the 128, 256 and 512 tiers. F10 changes the filter. F8 switches the South neutral stack. Review the face at normal and IN 150%, the two diagonal starts and stops at OUT 140%, and the 128 one-pixel tolerance before locking the art standard.
+
+The current client requires the v2 baked flag. Keep the v1 pixel correction removed. Use Tools/Import-AdventureV2.py for the pinned package and keep Studio source files and local captures outside version control. The three indices are mapped to Runtime.json in each tier. Current scope ends at SAN runtime review. Keep PR #12 in draft and reserve the public release of the new tiers for SAN.
