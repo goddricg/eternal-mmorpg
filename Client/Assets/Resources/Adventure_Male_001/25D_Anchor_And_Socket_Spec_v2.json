@@ -1,0 +1,1461 @@
+{
+  "character_id": "Adventure_Male_001",
+  "anchor_spec_version": "2.0.0",
+  "coordinate_origin": "top-left (0, 0) for pixel_xy and normalized_xy_top_left; bottom-left (0, 0) explicitly provided in normalized_xy_bottom_left for Unity Sprite space",
+  "pixel_coordinate_convention": "integer_pixel_boundary (matches v1.0 Runtime.json where bottom-center sole = (canvas/2, canvas), e.g., (64, 128) @ 128, (128, 256) @ 256, (256, 512) @ 512)",
+  "socket_names": [
+    "root_sole",
+    "neck_joint",
+    "head_crown",
+    "main_hand_r",
+    "off_hand_l",
+    "back_mount"
+  ],
+  "socket_verification_classification": {
+    "root_sole": "REGISTERED_VERIFIED",
+    "neck_joint": "REGISTERED_VERIFIED",
+    "head_crown": "REGISTERED_VERIFIED",
+    "main_hand_r": "ESTIMATED_UNEQUIPPED_SOCKET",
+    "off_hand_l": "ESTIMATED_UNEQUIPPED_SOCKET",
+    "back_mount": "ESTIMATED_UNEQUIPPED_SOCKET"
+  },
+  "direction_mapping": {
+    "unique": [
+      "South",
+      "SouthWest",
+      "West",
+      "NorthWest",
+      "North"
+    ],
+    "mirrored": {
+      "SouthEast": "SouthWest",
+      "East": "West",
+      "NorthEast": "NorthWest"
+    },
+    "mirror_rule_normalized_x": "x_mirror_norm = 1.0 - x_unique_norm"
+  },
+  "resolutions": {
+    "512": {
+      "canvas_size_px": [
+        512,
+        512
+      ],
+      "ppu": 256,
+      "pivot_normalized_bottom_left": [
+        0.5,
+        0.0
+      ],
+      "mirror_formula_pixel_x": "x_mirror = 512 - x_unique",
+      "unique_directions": {
+        "South": {
+          "root_sole": {
+            "pixel_xy": [
+              256,
+              512
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              256,
+              196
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              256,
+              12
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              176,
+              332
+            ],
+            "normalized_xy_top_left": [
+              0.34375,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.34375,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              336,
+              332
+            ],
+            "normalized_xy_top_left": [
+              0.65625,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.65625,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              256,
+              264
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "SouthWest": {
+          "root_sole": {
+            "pixel_xy": [
+              256,
+              512
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              252,
+              196
+            ],
+            "normalized_xy_top_left": [
+              0.492188,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.492188,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              252,
+              12
+            ],
+            "normalized_xy_top_left": [
+              0.492188,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.492188,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              184,
+              328
+            ],
+            "normalized_xy_top_left": [
+              0.359375,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.359375,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              312,
+              332
+            ],
+            "normalized_xy_top_left": [
+              0.609375,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.609375,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              280,
+              264
+            ],
+            "normalized_xy_top_left": [
+              0.546875,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.546875,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "West": {
+          "root_sole": {
+            "pixel_xy": [
+              256,
+              512
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              256,
+              196
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              256,
+              12
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              232,
+              328
+            ],
+            "normalized_xy_top_left": [
+              0.453125,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.453125,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              264,
+              332
+            ],
+            "normalized_xy_top_left": [
+              0.515625,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.515625,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              288,
+              264
+            ],
+            "normalized_xy_top_left": [
+              0.5625,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5625,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "NorthWest": {
+          "root_sole": {
+            "pixel_xy": [
+              256,
+              512
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              256,
+              196
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              256,
+              12
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              308,
+              324
+            ],
+            "normalized_xy_top_left": [
+              0.601562,
+              0.632812
+            ],
+            "normalized_xy_bottom_left": [
+              0.601562,
+              0.367188
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              196,
+              328
+            ],
+            "normalized_xy_top_left": [
+              0.382812,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.382812,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              264,
+              264
+            ],
+            "normalized_xy_top_left": [
+              0.515625,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.515625,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "North": {
+          "root_sole": {
+            "pixel_xy": [
+              256,
+              512
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              256,
+              196
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              256,
+              12
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              336,
+              328
+            ],
+            "normalized_xy_top_left": [
+              0.65625,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.65625,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              176,
+              328
+            ],
+            "normalized_xy_top_left": [
+              0.34375,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.34375,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              256,
+              264
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        }
+      }
+    },
+    "256": {
+      "canvas_size_px": [
+        256,
+        256
+      ],
+      "ppu": 128,
+      "pivot_normalized_bottom_left": [
+        0.5,
+        0.0
+      ],
+      "mirror_formula_pixel_x": "x_mirror = 256 - x_unique",
+      "unique_directions": {
+        "South": {
+          "root_sole": {
+            "pixel_xy": [
+              128,
+              256
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              128,
+              98
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              128,
+              6
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              88,
+              166
+            ],
+            "normalized_xy_top_left": [
+              0.34375,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.34375,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              168,
+              166
+            ],
+            "normalized_xy_top_left": [
+              0.65625,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.65625,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              128,
+              132
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "SouthWest": {
+          "root_sole": {
+            "pixel_xy": [
+              128,
+              256
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              126,
+              98
+            ],
+            "normalized_xy_top_left": [
+              0.492188,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.492188,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              126,
+              6
+            ],
+            "normalized_xy_top_left": [
+              0.492188,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.492188,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              92,
+              164
+            ],
+            "normalized_xy_top_left": [
+              0.359375,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.359375,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              156,
+              166
+            ],
+            "normalized_xy_top_left": [
+              0.609375,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.609375,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              140,
+              132
+            ],
+            "normalized_xy_top_left": [
+              0.546875,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.546875,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "West": {
+          "root_sole": {
+            "pixel_xy": [
+              128,
+              256
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              128,
+              98
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              128,
+              6
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              116,
+              164
+            ],
+            "normalized_xy_top_left": [
+              0.453125,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.453125,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              132,
+              166
+            ],
+            "normalized_xy_top_left": [
+              0.515625,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.515625,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              144,
+              132
+            ],
+            "normalized_xy_top_left": [
+              0.5625,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5625,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "NorthWest": {
+          "root_sole": {
+            "pixel_xy": [
+              128,
+              256
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              128,
+              98
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              128,
+              6
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              154,
+              162
+            ],
+            "normalized_xy_top_left": [
+              0.601562,
+              0.632812
+            ],
+            "normalized_xy_bottom_left": [
+              0.601562,
+              0.367188
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              98,
+              164
+            ],
+            "normalized_xy_top_left": [
+              0.382812,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.382812,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              132,
+              132
+            ],
+            "normalized_xy_top_left": [
+              0.515625,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.515625,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "North": {
+          "root_sole": {
+            "pixel_xy": [
+              128,
+              256
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              128,
+              98
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              128,
+              6
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              168,
+              164
+            ],
+            "normalized_xy_top_left": [
+              0.65625,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.65625,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              88,
+              164
+            ],
+            "normalized_xy_top_left": [
+              0.34375,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.34375,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              128,
+              132
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        }
+      }
+    },
+    "128": {
+      "canvas_size_px": [
+        128,
+        128
+      ],
+      "ppu": 64,
+      "pivot_normalized_bottom_left": [
+        0.5,
+        0.0
+      ],
+      "mirror_formula_pixel_x": "x_mirror = 128 - x_unique",
+      "unique_directions": {
+        "South": {
+          "root_sole": {
+            "pixel_xy": [
+              64,
+              128
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              64,
+              49
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              64,
+              3
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              44,
+              83
+            ],
+            "normalized_xy_top_left": [
+              0.34375,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.34375,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              84,
+              83
+            ],
+            "normalized_xy_top_left": [
+              0.65625,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.65625,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              64,
+              66
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "SouthWest": {
+          "root_sole": {
+            "pixel_xy": [
+              64,
+              128
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              63,
+              49
+            ],
+            "normalized_xy_top_left": [
+              0.492188,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.492188,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              63,
+              3
+            ],
+            "normalized_xy_top_left": [
+              0.492188,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.492188,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              46,
+              82
+            ],
+            "normalized_xy_top_left": [
+              0.359375,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.359375,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              78,
+              83
+            ],
+            "normalized_xy_top_left": [
+              0.609375,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.609375,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              70,
+              66
+            ],
+            "normalized_xy_top_left": [
+              0.546875,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.546875,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "West": {
+          "root_sole": {
+            "pixel_xy": [
+              64,
+              128
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              64,
+              49
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              64,
+              3
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              58,
+              82
+            ],
+            "normalized_xy_top_left": [
+              0.453125,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.453125,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              66,
+              83
+            ],
+            "normalized_xy_top_left": [
+              0.515625,
+              0.648438
+            ],
+            "normalized_xy_bottom_left": [
+              0.515625,
+              0.351562
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              72,
+              66
+            ],
+            "normalized_xy_top_left": [
+              0.5625,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5625,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "NorthWest": {
+          "root_sole": {
+            "pixel_xy": [
+              64,
+              128
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              64,
+              49
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              64,
+              3
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              77,
+              81
+            ],
+            "normalized_xy_top_left": [
+              0.601562,
+              0.632812
+            ],
+            "normalized_xy_bottom_left": [
+              0.601562,
+              0.367188
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              49,
+              82
+            ],
+            "normalized_xy_top_left": [
+              0.382812,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.382812,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              66,
+              66
+            ],
+            "normalized_xy_top_left": [
+              0.515625,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.515625,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        },
+        "North": {
+          "root_sole": {
+            "pixel_xy": [
+              64,
+              128
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              1.0
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.0
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "neck_joint": {
+            "pixel_xy": [
+              64,
+              49
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.382812
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.617188
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "head_crown": {
+            "pixel_xy": [
+              64,
+              3
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.023438
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.976562
+            ],
+            "verification_status": "REGISTERED_VERIFIED"
+          },
+          "main_hand_r": {
+            "pixel_xy": [
+              84,
+              82
+            ],
+            "normalized_xy_top_left": [
+              0.65625,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.65625,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "off_hand_l": {
+            "pixel_xy": [
+              44,
+              82
+            ],
+            "normalized_xy_top_left": [
+              0.34375,
+              0.640625
+            ],
+            "normalized_xy_bottom_left": [
+              0.34375,
+              0.359375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          },
+          "back_mount": {
+            "pixel_xy": [
+              64,
+              66
+            ],
+            "normalized_xy_top_left": [
+              0.5,
+              0.515625
+            ],
+            "normalized_xy_bottom_left": [
+              0.5,
+              0.484375
+            ],
+            "verification_status": "ESTIMATED_UNEQUIPPED_SOCKET"
+          }
+        }
+      }
+    }
+  }
+}

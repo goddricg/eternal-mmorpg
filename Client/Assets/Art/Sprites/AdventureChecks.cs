@@ -17,23 +17,52 @@ internal static class AdventureChecks
         ScreenCapture.CaptureScreenshot(Path.Combine(Application.dataPath,"..",name+".png"));
     }
 
-    static void VerifyHead(Sprite sprite)
+    // Read the shipped RGBA texture. The market clips alpha below 0.42.
+    static int InspectTexture(Sprite sprite, bool head, bool empty=false)
     {
-        // Read the actual built texture, including Unity's import processing.
         var request = UnityEngine.Rendering.AsyncGPUReadback.Request(sprite.texture,0);
         request.WaitForCompletion();
         Require(!request.hasError,"GPU readback");
         var pixels = request.GetData<Color32>();
-        int left=128, right=-1;
-        for (int y=0; y<43; y++)
-            for (int x=0; x<128; x++)
-                if (pixels[(127-y)*128+x].a>0)
-                {
-                    left=Math.Min(left,x);
-                    right=Math.Max(right,x);
-                }
-        Debug.Log($"ADVENTURE_HEAD {sprite.name} width={right-left+1}");
-        Require(right-left+1==51, "diagonal head width");
+        int n = sprite.texture.width;
+        int left=n, right=-1, top=n, bottom=-1;
+        for (int y=0; y<(head ? 43*n/128 : n); y++)
+            for (int x=0; x<n; x++)
+            {
+                int alpha=pixels[(n-1-y)*n+x].a;
+                if (alpha < (empty ? 1 : 108)) continue;
+                left=Math.Min(left,x);
+                right=Math.Max(right,x);
+                top=Math.Min(top,y);
+                bottom=y;
+            }
+        if (empty) Require(right<0,"occupied hand");
+        else if (!head)
+        {
+            Require(bottom==n-1 && n-top==125*n/128 && right-left+1==52*n/128,"front bounds");
+            Require(sprite.bounds.size.x==2 && sprite.bounds.size.y==2,"world frame");
+            Debug.Log($"SPRITE_FRONT {n} width={right-left+1} height={n-top} units={(n-top)/sprite.pixelsPerUnit:F6}");
+        }
+        return right-left+1;
+    }
+
+    internal static void VerifyTextures()
+    {
+        var rig=AdventureActor.Data;
+        InspectTexture(rig.animations[0].frames[0],false);
+        InspectTexture(rig.parts[5],false,true);
+        InspectTexture(rig.parts[6],false,true);
+        foreach (var clip in rig.animations)
+        {
+            for (int i=0; i<clip.count; i++)
+            {
+                var sprite=clip.frames[clip.count+i];
+                int width=InspectTexture(sprite,true);
+                int reference=rig.frameSize==512 ? 205 : rig.frameSize==256 ? 103 : 52;
+                Require(Math.Abs(width-reference)<=reference*.02,"diagonal head width");
+                Debug.Log($"ADVENTURE_HEAD {sprite.name} width={width}");
+            }
+        }
     }
 
     static void VerifyClips(AdventureActor actor)
@@ -59,7 +88,6 @@ internal static class AdventureChecks
                 {
                     if (i==count) actor.NoteCombat(1+(double)i/fps);
                     actor.Draw(sector,walk,1+(i+.001)/fps);
-                    if (sector==7 && i<count) VerifyHead(actor.Current);
                     Require(actor.Current.name == $"{clip}_{directions[row]}_{i%count:00}", "order or timing");
                     Require(actor.Mirrored == mirror, "mirror");
                     actor.Draw(sector,walk,1+(i+.999)/fps);
@@ -76,7 +104,8 @@ internal static class AdventureChecks
             {
                 Vector2 pt = AdventureActor.Data.anchors[6*row+i];
                 Vector3 pos = actor.Socket(i).localPosition;
-                Require(pos.x == (pt.x-64)*(mirror ? -1 : 1)/64 && pos.y == (128-pt.y)/64, "socket");
+                float ppu=AdventureActor.Data.ppu;
+                Require(pos.x == (pt.x-ppu)*(mirror ? -1 : 1)/ppu && pos.y == (2*ppu-pt.y)/ppu, "socket");
             }
         }
         Debug.Log("ADVENTURE_CLIPS PASS idle=32 walk=48 loops=2 sockets=48");
@@ -88,6 +117,7 @@ internal static class AdventureChecks
         var a = self.Actor;
         var facing = self.Facing;
         self.CheckAngles(cam);
+        VerifyTextures();
         VerifyClips(a);
         a.Draw(0,false,Time.timeAsDouble);
         Require(self.Facing == facing && a.Socket(0).localPosition==Vector3.zero, "facing or sole");

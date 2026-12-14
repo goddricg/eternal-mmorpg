@@ -10,7 +10,7 @@ using Unity.Profiling;
 using Eternal.Shared;
 using Map = Eternal.Shared.Map;
 
-public sealed class MarketView : MonoBehaviour
+public sealed partial class MarketView : MonoBehaviour
 {
     [Range(22,25)] public float fov=24;
     [Range(34,38)] public float pitch=36;
@@ -151,7 +151,11 @@ public sealed class MarketView : MonoBehaviour
             }
         }
         mini.Apply();
-        if(Array.IndexOf(Environment.GetCommandLineArgs(),"--market-qa")>=0) StartCoroutine(Inspect());
+        var args=Environment.GetCommandLineArgs();
+        if(Array.IndexOf(args,"--market-qa")>=0) StartCoroutine(Inspect());
+        else if(Array.IndexOf(args,"--sprite-bench")>=0) StartCoroutine(InspectSprites());
+        else if(Array.IndexOf(args,"--sprite-lead")>=0) StartCoroutine(InspectPair(true));
+        else if(Array.IndexOf(args,"--sprite-observe")>=0) StartCoroutine(InspectPair(false));
     }
 
     Vector3 Pick(Vector2 point)
@@ -193,6 +197,7 @@ public sealed class MarketView : MonoBehaviour
                     break;
             }
         }
+        if(self && qaMouse==null && Keyboard.current!=null) ReviewKeys(Keyboard.current);
         if(self && qaMouse==null && Keyboard.current!=null && Keyboard.current.f8Key.wasPressedThisFrame)
         {
             neutralReview=!neutralReview;
@@ -251,6 +256,9 @@ public sealed class MarketView : MonoBehaviour
     void OnGUI()
     {
         if(!mini)return;
+        if(self && qaMouse==null)
+            GUI.Box(new Rect(18,Screen.height-86,465,30),
+                $"{AdventureActor.Data.frameSize}px  {AdventureActor.Sampling}    |    F6 128    F7 256    F9 512    F10 Filter    F8 Layers");
         if(neutralReview && self)
             GUI.Box(new Rect(18,18,310,30),self.Actor.Layered ? "South neutral layers   |   F8 resume" :
                 "F8 layers armed   |   stand still facing camera");
@@ -342,12 +350,17 @@ public sealed class MarketView : MonoBehaviour
             int sector=side<0?7:1;
             link.Walk(grid.id,0,goal);
             float deadline=Time.realtimeSinceStartup+5;
-            bool captured=false;
+            bool captured=false, started=false;
             while (Vector3.Distance(self.transform.position,goal)>.005f && Time.realtimeSinceStartup<deadline)
             {
                 yield return new WaitForEndOfFrame();
                 if (!self.Actor.Walking) continue;
                 Debug.Assert(self.Actor.Sector==sector,"Diagonal walk mismatch");
+                if (!captured && self.Actor.Frame==0 && !started)
+                {
+                    AdventureChecks.Capture(label+"-start");
+                    started=true;
+                }
                 if (!captured && self.Actor.Frame==1)
                 {
                     AdventureChecks.Capture(label+"-walk");
@@ -355,7 +368,7 @@ public sealed class MarketView : MonoBehaviour
                 }
             }
             yield return new WaitForSecondsRealtime(.3f);
-            Debug.Assert(captured && Vector3.Distance(self.transform.position,goal)<.005f &&
+            Debug.Assert(started && captured && Vector3.Distance(self.transform.position,goal)<.005f &&
                 self.Actor.Sector==sector && !self.Actor.Walking && self.Actor.Frame==0,"Diagonal stop mismatch");
             AdventureChecks.Capture(label+"-idle");
             yield return new WaitForSecondsRealtime(.3f);

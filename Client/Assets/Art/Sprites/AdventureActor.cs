@@ -21,6 +21,12 @@ internal sealed class AdventureActor
     [Serializable] internal sealed class Rig
     {
         public string[] sourceRows, socketNames;
+        public int frameSize, ppu;
+        public bool diagonal_head_correction_baked;
+        public string assetVersion;
+        public long TextureBytes { get; private set; }
+        public long AllocatedBytes { get; private set; }
+        string Folder => frameSize == 128 ? Root : Root + frameSize + "/";
         public int[] sectorRows;
         public bool[] sectorFlip;
         public Vector2[] anchors;
@@ -28,33 +34,60 @@ internal sealed class AdventureActor
         public Layer[] layers;
         [NonSerialized] public Sprite[] parts;
 
-        public static Rig Load()
+        public static Rig Load(int size)
         {
-            var rig = JsonUtility.FromJson<Rig>(Resources.Load<TextAsset>(Root + "Runtime").text);
+            string path = size == 128 ? Root : Root + size + "/";
+            var rig = JsonUtility.FromJson<Rig>(Resources.Load<TextAsset>(path + "Runtime").text);
+            if (rig.assetVersion != "2.0.0" || !rig.diagonal_head_correction_baked ||
+                rig.frameSize != size || rig.ppu * 2 != size)
+                throw new InvalidOperationException("Expected a baked Adventure v2 index at " + path);
             foreach (var clip in rig.animations)
             {
                 clip.frames = new Sprite[5 * clip.count];
                 for (int row = 0; row < 5; row++)
                     for (int i = 0; i < clip.count; i++)
-                        clip.frames[row * clip.count + i] = Get($"{clip.name}_{rig.sourceRows[row]}_{i:00}");
+                        clip.frames[row * clip.count + i] = rig.Get($"{clip.name}_{rig.sourceRows[row]}_{i:00}");
             }
-            rig.parts = Array.ConvertAll(rig.layers, l => Get(l.name));
+            rig.parts = Array.ConvertAll(rig.layers, l => rig.Get(l.name));
             return rig;
         }
 
-        static Sprite Get(string name)
+        Sprite Get(string name)
         {
-            var sprite = Resources.Load<Sprite>(Root + name);
-            if (!sprite || sprite.pivot != new Vector2(64,0) || sprite.pixelsPerUnit != 64 ||
-                sprite.rect.size != new Vector2(128,128) || sprite.texture.filterMode != FilterMode.Point ||
+            var sprite = Resources.Load<Sprite>(Folder + name);
+            if (!sprite || sprite.pivot != new Vector2(ppu,0) || sprite.pixelsPerUnit != ppu ||
+                sprite.rect.size != new Vector2(frameSize,frameSize) ||
                 sprite.texture.mipmapCount != 1 || sprite.texture.format != TextureFormat.RGBA32)
                 throw new InvalidOperationException("Adventure import mismatch: " + name);
+            TextureBytes += (long)frameSize * frameSize * 4;
+            AllocatedBytes += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(sprite.texture);
             return sprite;
+        }
+
+        public void Filter(FilterMode mode)
+        {
+            foreach (var clip in animations)
+                foreach (var sprite in clip.frames) sprite.texture.filterMode = mode;
+            foreach (var sprite in parts) sprite.texture.filterMode = mode;
         }
     }
 
     static Rig cache;
-    internal static Rig Data => cache ??= Rig.Load();
+    static int InitialSize => Environment.GetEnvironmentVariable("ETERNAL_SPRITE_SIZE") switch
+    {
+        "128" => 128, "256" => 256, _ => 512
+    };
+    internal static Rig Data => cache ??= Rig.Load(InitialSize);
+    internal static FilterMode Sampling { get; private set; } = FilterMode.Bilinear;
+
+    internal static void Select(int size, FilterMode mode)
+    {
+        if (size != 128 && size != 256 && size != 512) throw new ArgumentOutOfRangeException(nameof(size));
+        if (cache == null || cache.frameSize != size) cache = Rig.Load(size);
+        cache.Filter(mode);
+        Sampling = mode;
+    }
+    int boundSize;
     readonly SpriteRenderer body;
     readonly Transform plane;
     readonly bool market;
@@ -120,6 +153,13 @@ internal sealed class AdventureActor
         }
         var rig = Data;
         int row = rig.sectorRows[direction];
+        if (boundSize != rig.frameSize)
+        {
+            for (int i = 0; i < parts.Length; i++)
+                if (!rig.layers[i].empty) parts[i].sprite = rig.parts[i];
+            boundSize = rig.frameSize;
+            sector = -1;
+        }
         if (sector != direction)
         {
             sector = direction;
@@ -130,8 +170,8 @@ internal sealed class AdventureActor
             for (int i = 0; i < sockets.Length; i++)
             {
                 Vector2 xy = rig.anchors[row * sockets.Length + i];
-                if (flip) xy.x = 128 - xy.x;
-                sockets[i].localPosition = new Vector3(xy.x - 64,128 - xy.y,0) / 64;
+                if (flip) xy.x = rig.frameSize - xy.x;
+                sockets[i].localPosition = new Vector3(xy.x - rig.ppu,rig.frameSize - xy.y,0) / rig.ppu;
             }
         }
         var clip = rig.animations[Walking ? 1 : 0];
