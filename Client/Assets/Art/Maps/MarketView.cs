@@ -193,7 +193,7 @@ public sealed class MarketView : MonoBehaviour
                     break;
             }
         }
-        if(self && Keyboard.current!=null && Keyboard.current.f8Key.wasPressedThisFrame)
+        if(self && qaMouse==null && Keyboard.current!=null && Keyboard.current.f8Key.wasPressedThisFrame)
         {
             neutralReview=!neutralReview;
             self.Actor.ShowNeutral(neutralReview);
@@ -331,13 +331,16 @@ public sealed class MarketView : MonoBehaviour
 
     IEnumerator Inspect()
     {
+        // Isolate the entire QA route, including startup, from physical mouse input.
+        qaMouse=InputSystem.AddDevice<Mouse>();
         yield return new WaitUntil(()=>self);
         yield return null;
         if(Array.IndexOf(Environment.GetCommandLineArgs(),"--adventure-qa")>=0)
         {
             float savedOrbit=orbit;
             orbit=-35;
-            yield return null;
+            // Keep the startup fade out of the South reference capture.
+            yield return new WaitForSecondsRealtime(1.5f);
             yield return AdventureChecks.Run(self, actors, cam);
             orbit=savedOrbit;
         }
@@ -354,7 +357,6 @@ public sealed class MarketView : MonoBehaviour
         Debug.Assert(orbit==-90,"Release or left clamp mismatch");
         orbit=original;
         // Run actual Input System frames against a virtual device, including release.
-        qaMouse=InputSystem.AddDevice<Mouse>();
         var pointer=new MouseState{position=new Vector2(Screen.width*.5f,Screen.height*.5f)};
         InputSystem.QueueStateEvent(qaMouse,pointer.WithButton(MouseButton.Right));
         yield return null;

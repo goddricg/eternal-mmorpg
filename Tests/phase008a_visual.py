@@ -1,5 +1,5 @@
 """Two connections, Windows player + TCP peer, isolated DB, actual runtime captures."""
-import os, re, socket, tempfile, subprocess, time, shutil
+import os, re, select, socket, tempfile, subprocess, time, shutil
 from pathlib import Path
 from PIL import Image, ImageStat
 import combat_fixture as fx
@@ -19,18 +19,34 @@ try:
                                *(["--adventure-qa"] if adventure else []),
                                "-screen-width","1920","-screen-height","1080","-screen-fullscreen","0",
                                "-logFile",base/"player.log"]) as player:
-            sent = False
+            # Drive the peer from the loopback stream rather than buffered Unity log output.
+            peer_started = None
+            peer_step = 0
+            next_ping = time.monotonic()+1
+            wire = b""
             while player.poll() is None:
                 try:
-                    player.wait(timeout=1 if adventure else 4)
+                    player.wait(timeout=.2 if adventure else 4)
                 except subprocess.TimeoutExpired:
                     if time.time()-start>90:
                         player.kill()
                         raise RuntimeError("QA player timed out")
-                    if adventure and not sent and (base/"player.log").exists() and "ADVENTURE_PEER_READY" in (base/"player.log").read_text(errors="replace"):
-                        s.sendall(b"MOVE Redweir_MarketSlice 0 -2 -2\n")
-                        sent=True
-                    s.sendall(b"PING\n")
+                    if adventure:
+                        while select.select([s],[],[],0)[0]:
+                            packet = s.recv(65536)
+                            assert packet, "Peer disconnected"
+                            wire += packet
+                        if peer_started is None and b"SPAWN " in wire:
+                            peer_started = time.monotonic()
+                        if peer_started is not None and peer_step < 8 and time.monotonic()-peer_started >= 1.4*peer_step:
+                            x = -2 if peer_step%2==0 else 2
+                            s.sendall(f"MOVE Redweir_MarketSlice 0 {x} -2\n".encode())
+                            peer_step += 1
+                        if b"ERROR MOVE" in wire:
+                            raise RuntimeError("Peer route rejected")
+                    if time.monotonic()>=next_ping:
+                        next_ping=time.monotonic()+1
+                        s.sendall(b"PING\n")
             assert player.returncode==0
         s.sendall(b"BYE\n")
 finally:
@@ -62,5 +78,7 @@ if adventure:
     for name in ("south-layers","south-idle","peer-walk"):
         path=market/(name+".png")
         assert path.stat().st_mtime>=start
+        stat=ImageStat.Stat(Image.open(path).convert("L"))
+        assert stat.mean[0]>35 and stat.stddev[0]>15, name
         shutil.copyfile(path,base/path.name)
     print("PASS Adventure clip timing, sockets, neutral stack, fallback, remote and local playback")
