@@ -106,7 +106,7 @@ internal sealed partial class WorldState
 
     public (Map Map, Vector2 Position, bool Sanitized) ValidateRestoreLocation(string mapId, float x, float z)
     {
-        if (Map.All.TryGetValue(mapId, out var map) &&
+        if (Map.All.TryGetValue(mapId, out var map) && map.Grid == null &&
             WorldProtocol.IsFinite(x) && WorldProtocol.IsFinite(z))
         {
             var point = new Vector2(x, z);
@@ -120,7 +120,7 @@ internal sealed partial class WorldState
     }
 
     // Legacy unauthenticated mode (Phase 003/004/005 regression only).
-    public Player AddLegacySession(Guid sessionId, Action disconnectSlowPeer, out int activeCount)
+    public Player AddLegacySession(Guid sessionId, Action disconnectSlowPeer, out int activeCount, bool market = false)
     {
         List<CharacterPersistenceSnapshot>? persistAfterLock;
         Player player;
@@ -128,7 +128,7 @@ internal sealed partial class WorldState
         {
             persistAfterLock = StepAllLocked();
             int entityId = AllocatePlayerEntityIdLocked();
-            player = new Player(entityId, sessionId, disconnectSlowPeer, metrics: metrics);
+            player = new Player(entityId, sessionId, disconnectSlowPeer, market ? Map.All[MarketGrid.Name] : null, metrics: metrics);
             if (!bySession.TryAdd(sessionId, player) || !byEntityId.TryAdd(entityId, player))
                 throw new InvalidOperationException("Duplicate session or entity id.");
             tick++;

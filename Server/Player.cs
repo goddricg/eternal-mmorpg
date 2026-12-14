@@ -90,8 +90,8 @@ internal sealed class Player : ICombatActor
     static Player()
     {
         foreach (Map area in Map.All.Values)
-            if (!area.SafeSpawn(area.Spawn) || !area.Contains(area.Gate) ||
-                !Map.All.TryGetValue(area.Destination, out var next) || !next.SafeSpawn(area.Arrival))
+            if (!area.SafeSpawn(area.Spawn) || area.Destination != null && (!area.Contains(area.Gate) ||
+                !Map.All.TryGetValue(area.Destination, out var next) || !next.SafeSpawn(area.Arrival)))
                 throw new InvalidOperationException($"Invalid map {area.Id}");
     }
 
@@ -250,7 +250,7 @@ internal sealed class Player : ICombatActor
             !float.TryParse(args[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
             !float.TryParse(args[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var z) ||
             !WorldProtocol.IsFinite(x) || !WorldProtocol.IsFinite(z) ||
-            !Map.Contains(new Vector2(x, z)))
+            !Map.Contains(new Vector2(x, z)) || !Map.Clear(Position, new Vector2(x,z)))
             return false;
         Target = new Vector2(x, z);
         return true;
@@ -270,7 +270,9 @@ internal sealed class Player : ICombatActor
         {
             var delta = Target - Position;
             float step = Math.Min(Protocol.MaxSubstep, budget);
-            Position = delta.Length() <= step ? Target : Position + Vector2.Normalize(delta) * step;
+            var next = delta.Length() <= step ? Target : Position + Vector2.Normalize(delta) * step;
+            if (!Map.Clear(Position, next)) { Target = Position; break; }
+            Position = next;
             budget -= step;
             if (!Map.AtGate(Position)) continue;
             previousMap = Map;

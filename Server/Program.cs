@@ -13,7 +13,9 @@ using Eternal.Shared;
 using static Eternal.Shared.Protocol;
 
 var endpoint = Endpoint(args);
-bool allowLegacyUnauth = Array.IndexOf(args, "--allow-legacy-unauth") >= 0;
+bool market = Array.IndexOf(args, "--market-slice") >= 0;
+if (market && !args.Contains("--db")) throw new ArgumentException("Supply a dedicated --db for the market preview");
+bool allowLegacyUnauth = market || Array.IndexOf(args, "--allow-legacy-unauth") >= 0;
 string dbPath = OptionValue(args, "--db", Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Data", "eternal-dev.db")));
 int autosaveMs = ParsePositiveIntOption(args, "--autosave-ms", 5000);
 int maxCharacterSlots = ParsePositiveIntOption(args, "--max-slots", AccountProtocol.DefaultMaxCharacterSlots);
@@ -426,7 +428,7 @@ async Task Serve(TcpClient peer)
 
             if (allowLegacyUnauth)
             {
-                inWorldPlayer = world.AddLegacySession(id, () => sessionStop.Cancel(), out int worldActive);
+                inWorldPlayer = world.AddLegacySession(id, () => sessionStop.Cancel(), out int worldActive, market);
                 Log($"CONNECTED {id:N} entity={inWorldPlayer.EntityId} active={sessions.Count} worldActive={worldActive} legacy=1");
             }
             else

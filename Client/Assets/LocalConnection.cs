@@ -275,14 +275,15 @@ public sealed class LocalConnection : MonoBehaviour
     private void Start()
     {
         Application.targetFrameRate = 60;
-        gameObject.AddComponent<PrototypeWorld>();
+        bool market = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == MarketGrid.Name;
+        if (!market) gameObject.AddComponent<PrototypeWorld>();
         Application.runInBackground = true;
         var args = Environment.GetCommandLineArgs();
         try
         {
             var endpoint = Endpoint(args);
             bool sessionTest = Array.IndexOf(args, "--session-test") >= 0;
-            legacyAutoSync = Array.IndexOf(args, "--world-test") >= 0 ||
+            legacyAutoSync = market || Array.IndexOf(args, "--world-test") >= 0 ||
                              Array.IndexOf(args, "--mp-test") >= 0 ||
                              Array.IndexOf(args, "--legacy-test") >= 0;
             Task.Run(() => Run(endpoint, sessionTest));

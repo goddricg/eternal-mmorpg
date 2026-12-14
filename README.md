@@ -224,4 +224,6 @@ python -B Tests/phase007qa.py
 python -B -u Tests/phase007_soak.py --duration 300 --clients 6
 ```
 
+## Redweir 008-A
 
+See [setup and controls](docs/PHASE-008A-MARKET.md) and [runtime evidence](docs/QA-008A.md). Use `Tools/Play-Market.ps1` for the separate street preview after both builds. The Bootstrap game still uses `Tools/Play-Local.ps1`.

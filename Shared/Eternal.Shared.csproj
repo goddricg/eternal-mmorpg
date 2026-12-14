@@ -3,4 +3,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>Eternal.Shared</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Data/Maps/Redweir_MarketSlice.json" LogicalName="Redweir_MarketSlice.json" />
+  </ItemGroup>
 </Project>

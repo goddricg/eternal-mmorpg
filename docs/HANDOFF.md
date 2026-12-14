@@ -521,5 +521,33 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
   - **Phase 007-QA: CLOSED.** Stop editing workspace upon syncing `Development Log` and `Development Roadmap`.
   - **Phase 008: NOT STARTED.** Do NOT begin Phase 008 implementation until SAN explicitly approves Scope `008-A` and passes the Customization & Design Approval Gate with Mew / ChatGPT.
 
+## Phase 008-A • 14 Dec 2026, 13:24 ICT • Awaiting visual review
 
+Mimi / Antigravity (Gemini Hydrogen) → Mew / Codex (GPT-6). SAN authorized the new slice after 007-QA, approved the generated town plan and requested a minimap matching the playable area. The map reads the same half-unit grid as the server. Project Drive contains Redweir-TopView-v1.png and the 15 captures under “008-A Visual QA 7bda8df”.
 
+- Branch feature/008a-redweir-market-slice from main 70d0821. Runtime source 7bda8df. [Draft PR #11](https://github.com/goddricg/eternal-mmorpg/pull/11) is public per SAN's latest approval. No push to main.
+- [Launch and tuning](PHASE-008A-MARKET.md) • [Windows evidence, hashes and caveats](QA-008A.md). Run Tools/Play-Market.ps1 from PowerShell to launch the standalone preview without an account, and close the client to stop its dedicated local server.
+- PASS • 11 baseline scripts plus VitalsOrder, grid movement and 13 Windows viewpoints. Review the two Bootstrap and thirteen market captures alongside the interactive scene.
+- STOP • SAN and Mew / ChatGPT must review scale, walking, camera, occlusion, palette, water and lighting before merge. No 008-B, full city or equipment work.
+
+### 008-A review revision • 14 Dec 2026, 13:53 ICT
+
+SAN accepted the scale of the houses, shop, street and Adventure, lighting, shadows, minimap alignment and readability behind buildings. Preserve these decisions. Architectural variation, local decoration and expanded city mapping remain future work. No new playable district was added.
+
+Runtime a89a077 responds to the requested right-button orbit, muted palette, more natural tree and river and intermittent stops during movement. Use Tools/Play-Market-Review.cmd for the side build (47812) or rebuild Market normally for the updated default client. The first market build at 47808 may still be open and still uses Q/E. No Bootstrap or gameplay server changes in this revision. Hold for SAN to review the revised visuals and movement before any merge or 008-B.
+
+### 008-A • Ground feedback and zoom • 14 Dec 2026 ICT
+
+Review build source 6da9d21 supersedes a89a077. Use Tools/Play-Market-Review.cmd. Left-click walkable ground to pulse the selected position. Right-drag still orbits. Scroll in to IN 150% or out to OUT 180% view width, then press the wheel for 100%. The river and bank backdrop extends beyond the playable grid for wide shots. SAN review remains pending on draft PR 11.
+
+### 008-A • SAN manual and visual QA passed • 14 Dec 2026 ICT
+
+SAN accepted the revised Redweir market preview, including ground-click feedback, wheel zoom and reset. This closes the pending SAN playtest above. The reviewed runtime is 6da9d21. See docs/QA-008A.md for scope and evidence. Keep [PR #11](https://github.com/goddricg/eternal-mmorpg/pull/11) in draft for final review with SAN and Mew / ChatGPT. Hold merge and 008-B until explicitly approved.
+
+### 008-A final handoff, 14 December 2026 ICT
+
+SAN accepted the Windows Market-Review visuals and controls. SAN also confirmed the Mew / ChatGPT review and authorized closure on passing the final checks. The approved visual and technical baseline is the tree merged by [PR #11](https://github.com/goddricg/eternal-mmorpg/pull/11) into main. The tested source is 325304785a07175b77b263249a584f2857154bab. The closure commit changes only this handoff, the [Phase 008 specification](PHASE-008-ART-MAP-PIPELINE.md) and the [QA evidence](QA-008A.md). The Development Log records the verified merge SHA.
+
+Preserve Redweir's one-street scale, original Adventure sprite, palette, lighting, obstruction fade, 180° right-drag camera, left-click gold ground pulse, wheel zoom and reset, north-up minimap and server-authoritative walkability. See §6 of the specification for the mouse standard. The earlier Q/E rule remains historical for the market. Use the existing isolated [market launcher](PHASE-008A-MARKET.md) for review. Keep Bootstrap gameplay and saved accounts separate.
+
+Blender 5.3.1 background export and import passed. Unity MCP runtime, VRAM usage and batch counts remain unverified. Retain the Windows player evidence for comparisons. Stop here. 008-B requires SAN's Customization & Design Approval Gate for Character Sprite, Animation and Layered Paperdoll.
