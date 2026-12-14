@@ -529,3 +529,9 @@ Mimi / Antigravity (Gemini Hydrogen) → Mew / Codex (GPT-6). SAN authorized the
 - [Launch and tuning](PHASE-008A-MARKET.md) • [Windows evidence, hashes and caveats](QA-008A.md). Run Tools/Play-Market.ps1 from PowerShell to launch the standalone preview without an account, and close the client to stop its dedicated local server.
 - PASS • 11 baseline scripts plus VitalsOrder, grid movement and 13 Windows viewpoints. Review the two Bootstrap and thirteen market captures alongside the interactive scene.
 - STOP • SAN and Mew / ChatGPT must review scale, walking, camera, occlusion, palette, water and lighting before merge. No 008-B, full city or equipment work.
+
+### 008-A review revision • 14 Dec 2026, 13:53 ICT
+
+SAN accepted the scale of the houses, shop, street and Adventure, lighting, shadows, minimap alignment and readability behind buildings. Preserve these decisions. Architectural variation, local decoration and expanded city mapping remain future work. No new playable district was added.
+
+Runtime a89a077 responds to the requested right-button orbit, muted palette, more natural tree and river and intermittent stops during movement. Use Tools/Play-Market-Review.cmd for the side build (47812) or rebuild Market normally for the updated default client. The first market build at 47808 may still be open and still uses Q/E. No Bootstrap or gameplay server changes in this revision. Hold for SAN to review the revised visuals and movement before any merge or 008-B.
