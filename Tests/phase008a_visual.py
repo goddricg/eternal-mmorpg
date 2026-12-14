@@ -31,7 +31,7 @@ finally:
 evidence=(base/"player.log").read_text(encoding="utf-8",errors="replace")
 assert "MARKET_ACTORS 2" in evidence
 assert not any(e in evidence for e in ["Exception:", "Assertion failed", "Did not arrive","mismatch","Shader error"])
-for name in "arrival center right front behind diagonal sprite overview river crossing lane west".split():
+for name in "arrival center left right front behind diagonal sprite overview river crossing lane west".split():
     path=market/(name+".png")
     assert "SHOT "+name+" " in evidence and path.stat().st_mtime>=start
     stat=ImageStat.Stat(Image.open(path).convert("L"))
