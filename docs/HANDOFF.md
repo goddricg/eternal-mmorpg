@@ -476,12 +476,13 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
 - **Next Authorized Action**:
   - Phase 007-F closed & merged into `main` via PR #9 (`https://github.com/goddricg/eternal-mmorpg/pull/9`). **STOP and await explicit SAN approval before beginning Phase 007-QA or Phase 008.**
 
-## Phase 007-QA — Integrated Gameplay Loop Validation & Stabilization (Automated QA + 30m Soak + Full Regressions PASS; PR #10 Pending SAN Manual Acceptance & Merge Approval), 2026-12-14
+## Phase 007-QA — Integrated Gameplay Loop Validation & Stabilization (Automated QA + 30m Soak + Full Regressions + SAN Manual QA 5/5 PASS; PR #10 Pending Explicit Merge Approval), 2026-12-14
 
-- **Date / Time**: 2026-12-14 12:38 +07:00 (2026-12-14 05:38 UTC)
+- **Date / Time**: 2026-12-14 12:48 +07:00 (2026-12-14 05:48 UTC)
 - **Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
 - **Branch & Base Checkpoint**: `feature/007qa-gameplay-integration` from approved `main` **`2bbbd409930a10582c399edd152001bea50f0cfa`**
-- **Draft PR #10**: `https://github.com/goddricg/eternal-mmorpg/pull/10` (`Draft`, pending SAN Manual Acceptance & Merge approval)
+- **Draft PR #10**: `https://github.com/goddricg/eternal-mmorpg/pull/10` (`Draft`, pending explicit SAN Merge approval)
+- **SAN Manual Acceptance (`2026-12-14 12:48 +07:00`)**: **PASS (5/5)** via `.\Tools\Play-Local.ps1 -Players 2` (`EternalServer` PID `33240`, Clients PIDs `2968` & `36724`) — Account/Map isolation, Combat/EXP/Lv 2, Ground Loot/Animated Hand Cursor/Thai non-owner alert, Inventory `I`/Stack/Death `0%` loss, Logout/Relogin persistence all confirmed by SAN.
 - **Mew Code Review Findings Fixed (Root-Cause Verified)**:
   - **Finding A (Runtime-missing Loot Authorization)**: Split durable claim replay (`TryReplayLootClaim`, strictly read-only returning `NotFound` for untracked `ACTIVE` DB rows) from `CommitLootClaim`; added DB Euclidean distance (`claimerPosX, claimerPosZ, maxPickupRange` vs `world_loot.pos_x, pos_z`) and alive checks (`claimerIsAlive` + `character_stats.current_hp > 0`) inside `BEGIN IMMEDIATE`.
   - **Finding B (Pickup Expiration vs DB Contention)**: Linearized expiration/protection evaluation inside `CommitLootClaim` via `Func<DateTime>? utcClock` sampled strictly **after** `BeginImmediate(conn)` acquires the exclusive SQLite write lock (eliminating stale pre-lock timestamps).
@@ -501,7 +502,7 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
   - `python -B -u Tests/phase007_soak.py --duration 1800 --clients 6` (`Builds/phase007qa-soak/tmp2a76dual`): **PASS (`1,800s / 30m`)** — `ticks=36,114`, `tick_avg=0.0452 ms`, `p95=0.1010 ms`, `p99=0.1560 ms`, `max=10.8907 ms`, `overruns=0`, `mem 68.27 -> 63.73 MB` (`peak 69.25 MB`), `cpu=0.44%`, `net_msgs=1,634,612`, `net_q_max=55`, `reward_q_max=3`, `inv_q_max=7`, `slow_drops=0`, `pickups=3,691`, `inv_items=5,921 == claims=5,921`, `kills=3,200`, `char_exp=80,000 == share_exp=80,000`, `integrity_check=ok`, `foreign_key_check=[]`.
   - **Full Regression Suite**: `phase007f.py`, `phase007e.py`, `phase007d.py`, `phase007c.py`, `phase007b.py`, `phase007a.py`, `phase006.py`, `phase005.py`, `phase004.py`, `phase003.py` — **ALL PASS** (`exit 0`).
 - **Next Authorized Action**:
-  - Push `Tests/phase007_soak.py` + `docs/PHASE-007-QA-REPORT.md` + `docs/HANDOFF.md` updates to `feature/007qa-gameplay-integration` (updating PR #10), sync Google Drive `Development Log` & `Development Roadmap`, obtain **SAN Manual Acceptance**, and await **explicit SAN Merge approval for PR #10**. **STOP after Phase 007-QA Final Acceptance** — do NOT start Phase 008 until passing the Customization & Design Approval Gate from SAN and Mew / ChatGPT.
+  - Updated `docs/PHASE-007-QA-REPORT.md` and `docs/HANDOFF.md` with SAN Manual Acceptance `5/5 PASS`; awaiting **explicit SAN Merge approval on PR #10**. Post-merge: sync `main` SHA + `Stable Core Gameplay Baseline` to Development Log, Roadmap, and `docs/HANDOFF.md`, then **STOP** — do NOT start Phase 008 until passing the Customization & Design Approval Gate from SAN and Mew / ChatGPT.
 
 
 

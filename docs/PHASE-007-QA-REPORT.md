@@ -1,6 +1,6 @@
 # Phase 007-QA — Integrated Gameplay Loop Validation & Stabilization Report
 
-- **Date / Time**: 2026-12-14 12:38 +07:00 (2026-12-14 05:38 UTC)
+- **Date / Time**: 2026-12-14 12:48 +07:00 (2026-12-14 05:48 UTC)
 - **Developer Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
 - **Architect & Reviewer**: Mew / ChatGPT
 - **Owner / Approver**: SAN (Pakawin Sandee)
@@ -39,7 +39,7 @@
 | `python -B Tests/phase007qa.py` (Port `47781`) | **PASS** (exit `0`) | Continuous non-resetting DB loop (`#1–#18` + `Finding A/B/C` + `INV_FULL` + Hard Crash + 6/7-client multiplayer + Security + Live 2-client Unity `--inv-test`). |
 | `python -B -u Tests/phase007_soak.py --duration 1800 --clients 6` (Port `47782`) | **PASS (30m / 1,800s)** | Continuous `1,800s` (`36,114` ticks, 6 concurrent active clients, `0` overruns, `0` slow drops, `5,921 == 5,921` items/claims, `3,200` kills, `80,000 == 80,000` char/share EXP, `integrity_check=ok`, `foreign_key_check=[]`). |
 | Full Regression: `phase007f.py` .. `phase003.py` | **ALL PASS** (exit `0`) | All 10 scripts (`007-F`, `007-E`, `007-D`, `007-C`, `007-B`, `007-A`, `006`, `005`, `004`, `003`) passed on identical binaries. |
-| SAN Manual Interactive Acceptance on `007-QA` Build | **PENDING** | Awaiting SAN interactive acceptance (`.\Tools\Play-Local.ps1 -Players 2`) & explicit Merge approval on [PR #10](https://github.com/goddricg/eternal-mmorpg/pull/10). |
+| SAN Manual Interactive Acceptance on `007-QA` Build | **PASS (5/5)** | Confirmed by SAN on `2026-12-14 12:48 +07:00` via `.\Tools\Play-Local.ps1 -Players 2` (`EternalServer` PID `33240`, Clients PIDs `2968` & `36724`): Account/Map isolation, Combat/EXP/Lv2, Loot/Animated Hand Cursor/Thai non-owner warning/minimal labels, Inventory `I`/Stack/Death 0-loss, Logout/Relogin persistence all PASS. Awaiting explicit Merge approval on [PR #10](https://github.com/goddricg/eternal-mmorpg/pull/10). |
 
 ---
 
@@ -85,8 +85,13 @@ Log source: [soak_server.log](file:///d:/Eternal%20MMORPG/Builds/phase007qa-soak
 
 ---
 
-## 7. SAN Manual QA Checklist & PR #10 Closure Gate
+## 7. SAN Manual QA Record & PR #10 Closure Gate
 
-Launch cleanly with `.\Tools\Play-Local.ps1 -Players 2`:
-1. Confirm full end-to-end loop: Register → Create → `Map_A` → `Map_B` → Combat → EXP/Lv 2 (`165/165 HP`, `65/65 SP`) → Ground Loot (`Item Name` only, silent public window) → Cute Animated Hand Cursor on hover & click → Pickup → Inventory (`I` / tooltip / merge) → Owner lock `"ไม่สามารถเก็บไอเท็มได้"` on non-owner → Death/Respawn (0 item loss) → Logout/Restart/Relogin.
-2. **PR #10 Merge & Phase 008 Gate**: [PR #10](https://github.com/goddricg/eternal-mmorpg/pull/10) (`feature/007qa-gameplay-integration` → `main`) awaits **SAN Manual Acceptance & explicit Merge approval**. Core Gameplay Baseline is clean (`0` P0/P1 findings, full regressions + 30m soak green); **STOP after Phase 007-QA Final Acceptance** until passing the Customization & Design Approval Gate for Phase 008.
+Executed live via `.\Tools\Play-Local.ps1 -Players 2` (`EternalServer` PID `33240`, `Eternal` PIDs `2968` & `36724`, `2026-12-14 12:48 +07:00`):
+1. **Manual Acceptance — PASS (5/5 by SAN)**:
+   - Item 1 (Account, Character, `Map_A` safe zone, `Map_B` multiplayer sync, Click-to-Move, Q/E 180°): **PASS**
+   - Item 2 (Combat, shared EXP, Lv 2 `165/165 HP`, `65/65 SP`): **PASS**
+   - Item 3 (Ground Loot item-name label, Animated Hand Cursor, Thai `"ไม่สามารถเก็บไอเท็มได้"`, 30s/45s lifecycle): **PASS**
+   - Item 4 (Inventory `I`, stack merge, auto-approach `1.8u`, Q/E camera, Death/Respawn `0%` item loss): **PASS**
+   - Item 5 (Logout/Relogin persistence, no reclaimed loot respawn): **PASS**
+2. **PR #10 Merge & Phase 008 Gate**: [PR #10](https://github.com/goddricg/eternal-mmorpg/pull/10) (`feature/007qa-gameplay-integration` → `main`) awaits **explicit SAN Merge approval**. Core Gameplay Baseline is verified (`0` P0/P1 findings, full regressions + 30m soak + SAN 5/5 Manual QA green); **STOP after Phase 007-QA Final Acceptance** until passing the Customization & Design Approval Gate for Phase 008.
