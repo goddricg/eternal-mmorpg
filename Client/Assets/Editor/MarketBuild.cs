@@ -27,6 +27,14 @@ public static class MarketBuild
         v.water=Make("StylizedWater");
         v.wind=Make("WindSway");
         v.sprite=Make("Sprite25DLit");
+        v.pulseShader=Shader.Find("Redweir/MovePulse");
+        if(!v.pulseShader)throw new Exception("Missing MovePulse shader");
+        if(ShaderUtil.ShaderHasError(v.pulseShader))
+        {
+            foreach(var message in ShaderUtil.GetShaderMessages(v.pulseShader))
+                Debug.LogError($"Shader error MovePulse {message.line} {message.message}");
+            throw new Exception("Shader error MovePulse");
+        }
         v.frames=new Sprite[5];
         for(int i=0;i<5;i++)
         {

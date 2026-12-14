@@ -243,7 +243,7 @@ public sealed class MarketArchitecture
         scene=root;
         var grid=Map.All[MarketGrid.Name].Grid;
         // Beyond the preview bounds the banks continue as scenery only.
-        Box(-13,-.12f,0,38,.17f,74,0x8a9445);
+        Box(-29,-.12f,0,70,.17f,132,0x8a9445);
         Box(-5.25f,-.12f,0,22.5f,.19f,42,0x95745c);
         int[] stones={0xc6b5a2,0xcebeac,0xbcae9c,0xd1bdac,0xbeb0a3,0xc3b29b};
         for(int j=-51;j<=51;j++)
@@ -264,7 +264,7 @@ public sealed class MarketArchitecture
             float x=(b[0]+b[2])/2,z=(b[1]+b[3])/2;
             if(r.kind=="water")
             {
-                Box(x+10,-.42f,z,b[2]-b[0]+20,.1f,74,0xffffff);
+                Box(x+25,-.42f,z,b[2]-b[0]+50,.1f,132,0xffffff);
                 Bake("River",scene.water);continue;
             }
             if(r.kind=="quay")

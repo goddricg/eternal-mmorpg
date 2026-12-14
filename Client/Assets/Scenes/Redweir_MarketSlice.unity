@@ -148,6 +148,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5919ab2307c1481429b2d97e27262e59, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MarketView
+  pulseShader: {fileID: 4800000, guid: 22c6828573e046a486ccf3e069a975c3, type: 3}
   fov: 24
   pitch: 36
   distance: 22

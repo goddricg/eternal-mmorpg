@@ -38,7 +38,8 @@ for col in (4,5):
     print("Speed MAE",sum(float(m[col])*int(m[1]) for m in motion)/n)
 assert sum(float(m[4])*int(m[1]) for m in motion) < .5*n
 assert not any(e in evidence for e in ["Exception:", "Assertion failed", "Did not arrive","mismatch","Shader error"])
-for name in "arrival center left right front behind diagonal sprite overview river crossing lane west".split():
+assert "MARKET_ZOOM PASS" in evidence
+for name in "normal zoom-in zoom-out reset click arrival center left right front behind diagonal sprite overview river crossing lane west".split():
     path=market/(name+".png")
     assert "SHOT "+name+" " in evidence and path.stat().st_mtime>=start
     stat=ImageStat.Stat(Image.open(path).convert("L"))
