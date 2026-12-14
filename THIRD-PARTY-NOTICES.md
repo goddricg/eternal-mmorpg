@@ -17,3 +17,7 @@ The project references CoplayDev Unity MCP v10.3.0 through Unity Package Manager
 ## 008-A Redweir and Adventure
 
 The owner supplied the Market and Adventure reference images through the project Drive. These were used as visual guidance only. They are not redistributed as game assets. Redweir-TopView-v1.png was generated for this project with OpenAI ImageGen and approved by SAN as a town layout reference on 2026-12-14. It is excluded from the runtime. Adventure.py is original drawing code using Pillow. Its five PNG outputs and the parametric geometry, painted color details and shader code were authored for this slice. Shader includes and shadow passes reference the project's existing Unity URP package. No extracted assets, third-party game sprites, purchased models or additional plugins were introduced.
+
+## 008-B Adventure_Male_001
+
+SAN approved the Direct 2.5D master supplied by Mimi / Antigravity and authorized publication of only the required runtime subset with this feature. See [the approval and provenance addendum](docs/008B1-APPROVAL-ADDENDUM.md) for the immutable package and index digests. The 50 original animation frames, seven registered layer PNGs and normalized timing and socket metadata are under Client/Assets/Resources/Adventure_Male_001. The historical 3D experiments, references, source masters and preview files are excluded.

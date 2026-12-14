@@ -100,6 +100,7 @@ def verify(pack, staging):
                 out["anchors"].append(dict(x=xy[0],y=xy[1]))
         order = [s["slot"] for s in rig["layer_stack_sorting_order"]]
         require(order == align["sorting_order"] and len(align["layers"])==7, "Stack order")
+        registered = {}
         for i, layer in enumerate(align["layers"],1):
             name = layer["layer"]
             require(name.startswith(f"{i:02}_"), name)
@@ -107,8 +108,14 @@ def verify(pack, staging):
             image = Image.open(io.BytesIO(data))
             require(image.mode=="RGBA" and image.size==(128,128) and digest(data)==layer["sha256_128"], name)
             require((image.getbbox() is None) == layer["is_empty_socket"] == (i>5), name)
+            registered[name] = image
             (staging/(name+".png")).write_bytes(data)
             out["layers"].append(dict(name=name,order=order.index(name),empty=i>5,sha256=digest(data)))
+        composite = Image.new("RGBA", (128,128))
+        for slot in order[1:]:
+            composite = Image.alpha_composite(composite,registered[slot])
+        reference = Image.open(io.BytesIO(z.read(SOURCE + f"Sprites_25D/Layers/Registered_128/{ID}_Layer_Recomposed_128.png")))
+        require(composite.tobytes()==reference.tobytes(), "South neutral recomposition")
         (staging/"Runtime.json").write_text(json.dumps(out,indent=2)+"\n",encoding="utf8",newline="\n")
         print("PASS 80 source frames, 50 unique-direction exports, 7 layers, 30 anchors")
         return names
@@ -127,7 +134,10 @@ if __name__ == "__main__":
             shutil.copytree(stage,DEST)
         require({x.name for x in stage.iterdir()} == {x.name for x in DEST.iterdir() if x.suffix != ".meta"}, "Unexpected runtime file")
         for x in stage.iterdir():
-            require(x.read_bytes().replace(b"\r\n",b"\n") == (DEST/x.name).read_bytes().replace(b"\r\n",b"\n") if x.suffix==".json" else x.read_bytes()==(DEST/x.name).read_bytes(), x.name)
+            actual = (DEST/x.name).read_bytes()
+            if x.suffix == ".json":
+                actual = actual.replace(b"\r\n",b"\n")
+            require(x.read_bytes()==actual, x.name)
         evidence = ROOT/"Builds/008b"
         evidence.mkdir(exist_ok=True,parents=True)
         (evidence/"inventory.txt").write_text("\n".join(inventory)+"\n",encoding="utf8")
