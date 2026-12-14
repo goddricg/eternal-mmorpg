@@ -55,27 +55,169 @@ internal sealed partial class SqlitePersistenceStore
         }
     }
 
+    // Read-only durable claim receipt replay path for loot absent from live runtime cache.
+    // Strictly refuses to convert an untracked ACTIVE world_loot row into a new claim without runtime validation.
+    public LootClaimResult TryReplayLootClaim(
+        Guid lootId,
+        string requestId,
+        Guid claimerAccountId,
+        Guid claimerCharacterId)
+    {
+        if (lootId == Guid.Empty || !InventoryProtocol.IsValidRequestId(requestId) ||
+            claimerAccountId == Guid.Empty || claimerCharacterId == Guid.Empty)
+            throw new PersistenceException("Invalid loot replay arguments.");
+
+        string lidStr = lootId.ToString("N");
+        string cidStr = claimerCharacterId.ToString("N");
+        string aidStr = claimerAccountId.ToString("N");
+
+        lock (dbLock)
+        {
+            try
+            {
+                using var conn = OpenConfiguredConnection();
+                using var tx = BeginImmediate(conn);
+                DateTime nowUtc = DateTime.UtcNow;
+
+                using (var ownCmd = conn.CreateCommand())
+                {
+                    ownCmd.Transaction = tx;
+                    ownCmd.CommandText = "SELECT 1 FROM characters WHERE character_id = $cid AND account_id = $aid LIMIT 1;";
+                    ownCmd.Parameters.AddWithValue("$cid", cidStr);
+                    ownCmd.Parameters.AddWithValue("$aid", aidStr);
+                    if (ownCmd.ExecuteScalar() == null)
+                    {
+                        tx.Rollback();
+                        return new LootClaimResult(
+                            LootClaimStatus.Unauthorized, lootId, requestId, string.Empty,
+                            string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                    }
+                }
+
+                using (var claimCheck = conn.CreateCommand())
+                {
+                    claimCheck.Transaction = tx;
+                    claimCheck.CommandText = """
+                        SELECT request_id, claimer_character_id, item_definition_id,
+                               granted_quantity, claimed_utc
+                        FROM loot_claims
+                        WHERE loot_id = $lid
+                        LIMIT 1;
+                        """;
+                    claimCheck.Parameters.AddWithValue("$lid", lidStr);
+                    using var r = claimCheck.ExecuteReader();
+                    if (r.Read())
+                    {
+                        string prevReq = r.GetString(0);
+                        Guid prevClaimer = Guid.ParseExact(r.GetString(1), "N");
+                        string prevItem = r.GetString(2);
+                        int prevQty = r.GetInt32(3);
+                        DateTime prevUtc = DateTime.Parse(r.GetString(4), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                        r.Close();
+
+                        if (prevClaimer == claimerCharacterId && string.Equals(prevReq, requestId, StringComparison.Ordinal))
+                        {
+                            var currentInv = ReadInventoryLocked(conn, tx, claimerCharacterId);
+                            tx.Commit();
+                            return new LootClaimResult(
+                                LootClaimStatus.Ok, lootId, requestId, string.Empty,
+                                prevItem, prevQty, currentInv.Revision, Array.Empty<InventorySlotMutation>(), true, prevUtc);
+                        }
+
+                        tx.Rollback();
+                        return new LootClaimResult(
+                            LootClaimStatus.AlreadyClaimed, lootId, requestId, string.Empty,
+                            string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                    }
+                }
+
+                using (var lootCmd = conn.CreateCommand())
+                {
+                    lootCmd.Transaction = tx;
+                    lootCmd.CommandText = "SELECT map_id, state, expires_utc FROM world_loot WHERE loot_id = $lid LIMIT 1;";
+                    lootCmd.Parameters.AddWithValue("$lid", lidStr);
+                    using var lr = lootCmd.ExecuteReader();
+                    if (!lr.Read())
+                    {
+                        lr.Close();
+                        tx.Rollback();
+                        return new LootClaimResult(
+                            LootClaimStatus.NotFound, lootId, requestId, string.Empty,
+                            string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                    }
+
+                    string lootMapId = lr.GetString(0);
+                    string lootState = lr.GetString(1);
+                    DateTime expiresUtc = DateTime.Parse(lr.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
+                    lr.Close();
+
+                    if (string.Equals(lootState, "CLAIMED", StringComparison.Ordinal))
+                    {
+                        tx.Rollback();
+                        return new LootClaimResult(
+                            LootClaimStatus.AlreadyClaimed, lootId, requestId, lootMapId,
+                            string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                    }
+                    if (string.Equals(lootState, "EXPIRED", StringComparison.Ordinal) || expiresUtc <= nowUtc)
+                    {
+                        if (string.Equals(lootState, "ACTIVE", StringComparison.Ordinal))
+                        {
+                            using var expCmd = conn.CreateCommand();
+                            expCmd.Transaction = tx;
+                            expCmd.CommandText = "UPDATE world_loot SET state = 'EXPIRED' WHERE loot_id = $lid AND state = 'ACTIVE';";
+                            expCmd.Parameters.AddWithValue("$lid", lidStr);
+                            expCmd.ExecuteNonQuery();
+                            tx.Commit();
+                        }
+                        else
+                        {
+                            tx.Rollback();
+                        }
+                        return new LootClaimResult(
+                            LootClaimStatus.Expired, lootId, requestId, lootMapId,
+                            string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                    }
+
+                    // Untracked ACTIVE row in DB without live runtime state must NOT bypass runtime pickup validation.
+                    tx.Rollback();
+                    return new LootClaimResult(
+                        LootClaimStatus.NotFound, lootId, requestId, lootMapId,
+                        string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                }
+            }
+            catch (PersistenceException) { throw; }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or FormatException)
+            {
+                throw new PersistenceException($"TryReplayLootClaim failed: {ex.Message}", inner: ex);
+            }
+        }
+    }
+
     // Single SQLite BEGIN IMMEDIATE transaction claiming ground loot and adding the item to
     // the character's persistent inventory atomically (all-or-nothing, idempotent by loot_id + request_id).
+    // Linearization point: utcClock is sampled strictly AFTER acquiring SQLite's exclusive BEGIN IMMEDIATE lock.
     public LootClaimResult CommitLootClaim(
         Guid lootId,
         string requestId,
         Guid claimerAccountId,
         Guid claimerCharacterId,
         string claimerMapId,
-        DateTime utcNow,
+        float claimerPosX,
+        float claimerPosZ,
+        float maxPickupRange,
+        bool claimerIsAlive,
+        Func<DateTime>? utcClock = null,
         Func<string, ItemDefinition?>? itemResolver = null)
     {
         if (lootId == Guid.Empty || !InventoryProtocol.IsValidRequestId(requestId) ||
             claimerAccountId == Guid.Empty || claimerCharacterId == Guid.Empty ||
-            string.IsNullOrEmpty(claimerMapId))
+            string.IsNullOrEmpty(claimerMapId) || !float.IsFinite(maxPickupRange) || maxPickupRange <= 0f)
             throw new PersistenceException("Invalid loot claim arguments.");
 
-        DateTime nowUtc = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
-        string nowIso = nowUtc.ToString("O", CultureInfo.InvariantCulture);
         string lidStr = lootId.ToString("N");
         string cidStr = claimerCharacterId.ToString("N");
         string aidStr = claimerAccountId.ToString("N");
+        var clock = utcClock ?? (static () => DateTime.UtcNow);
         var resolver = itemResolver ?? (id => ItemCatalog.TryGet(id, out var d) ? d : null);
 
         lock (dbLock)
@@ -84,6 +226,11 @@ internal sealed partial class SqlitePersistenceStore
             {
                 using var conn = OpenConfiguredConnection();
                 using var tx = BeginImmediate(conn);
+
+                // Linearization Point: evaluate authoritative server UTC AFTER acquiring exclusive write lock.
+                DateTime rawNow = clock();
+                DateTime nowUtc = rawNow.Kind == DateTimeKind.Utc ? rawNow : rawNow.ToUniversalTime();
+                string nowIso = nowUtc.ToString("O", CultureInfo.InvariantCulture);
 
                 // 1. Verify Character Ownership against Account ID.
                 using (var ownCmd = conn.CreateCommand())
@@ -141,11 +288,36 @@ internal sealed partial class SqlitePersistenceStore
                     }
                 }
 
-                // 3. Load and verify world_loot state, map, expiration & owner-protection inside transaction.
+                // 2b. Verify claimer alive state (both runtime session alive flag and persisted HP > 0).
+                if (!claimerIsAlive)
+                {
+                    tx.Rollback();
+                    return new LootClaimResult(
+                        LootClaimStatus.Dead, lootId, requestId, string.Empty,
+                        string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                }
+                using (var hpCmd = conn.CreateCommand())
+                {
+                    hpCmd.Transaction = tx;
+                    hpCmd.CommandText = "SELECT current_hp FROM character_stats WHERE character_id = $cid LIMIT 1;";
+                    hpCmd.Parameters.AddWithValue("$cid", cidStr);
+                    object? hpObj = hpCmd.ExecuteScalar();
+                    if (hpObj != null && hpObj != DBNull.Value && Convert.ToInt32(hpObj, CultureInfo.InvariantCulture) <= 0)
+                    {
+                        tx.Rollback();
+                        return new LootClaimResult(
+                            LootClaimStatus.Dead, lootId, requestId, string.Empty,
+                            string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                    }
+                }
+
+                // 3. Load and verify world_loot state, map, position distance, expiration & owner-protection inside transaction.
                 Guid lootOwnerCharId;
                 string itemDefId;
                 int qty;
                 string lootMapId;
+                double lootPosX;
+                double lootPosZ;
                 string lootState;
                 DateTime protectedUntilUtc;
                 DateTime expiresUtc;
@@ -154,7 +326,7 @@ internal sealed partial class SqlitePersistenceStore
                 {
                     lootCmd.Transaction = tx;
                     lootCmd.CommandText = """
-                        SELECT owner_character_id, item_definition_id, quantity, map_id, state,
+                        SELECT owner_character_id, item_definition_id, quantity, map_id, pos_x, pos_z, state,
                                protected_until_utc, expires_utc
                         FROM world_loot
                         WHERE loot_id = $lid
@@ -174,10 +346,12 @@ internal sealed partial class SqlitePersistenceStore
                     itemDefId = lr.GetString(1);
                     qty = lr.GetInt32(2);
                     lootMapId = lr.GetString(3);
-                    lootState = lr.GetString(4);
-                    string rawProt = lr.IsDBNull(5) ? lr.GetString(6) : lr.GetString(5);
+                    lootPosX = lr.GetDouble(4);
+                    lootPosZ = lr.GetDouble(5);
+                    lootState = lr.GetString(6);
+                    string rawProt = lr.IsDBNull(7) ? lr.GetString(8) : lr.GetString(7);
                     protectedUntilUtc = DateTime.Parse(rawProt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
-                    expiresUtc = DateTime.Parse(lr.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
+                    expiresUtc = DateTime.Parse(lr.GetString(8), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
                 }
 
                 if (string.Equals(lootState, "CLAIMED", StringComparison.Ordinal))
@@ -195,7 +369,7 @@ internal sealed partial class SqlitePersistenceStore
                         string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
                 }
 
-                // Strict Expiration-vs-Claim ordering: expiration timestamp evaluated FIRST inside TX.
+                // Strict Expiration-vs-Claim ordering evaluated at SQLite BEGIN IMMEDIATE linearization point.
                 if (expiresUtc <= nowUtc)
                 {
                     using var expireNow = conn.CreateCommand();
@@ -214,6 +388,23 @@ internal sealed partial class SqlitePersistenceStore
                     tx.Rollback();
                     return new LootClaimResult(
                         LootClaimStatus.WrongMap, lootId, requestId, lootMapId,
+                        string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                }
+
+                if (!float.IsFinite(claimerPosX) || !float.IsFinite(claimerPosZ))
+                {
+                    tx.Rollback();
+                    return new LootClaimResult(
+                        LootClaimStatus.OutOfRange, lootId, requestId, lootMapId,
+                        string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
+                }
+                double dx = (double)claimerPosX - lootPosX;
+                double dz = (double)claimerPosZ - lootPosZ;
+                if ((dx * dx + dz * dz) > (double)maxPickupRange * maxPickupRange)
+                {
+                    tx.Rollback();
+                    return new LootClaimResult(
+                        LootClaimStatus.OutOfRange, lootId, requestId, lootMapId,
                         string.Empty, 0, 0, Array.Empty<InventorySlotMutation>(), false, nowUtc);
                 }
 

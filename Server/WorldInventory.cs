@@ -13,6 +13,9 @@ internal sealed partial class WorldState
     {
         if (!target.CharacterId.HasValue || target.CharacterId.Value != snapshot.CharacterId)
             return;
+        if (snapshot.Revision < target.LastEnqueuedInventoryRevision)
+            return;
+        target.LastEnqueuedInventoryRevision = snapshot.Revision;
 
         target.Enqueue(InventoryProtocol.FormatInventoryBegin(
             snapshot.CharacterId,
@@ -35,64 +38,57 @@ internal sealed partial class WorldState
     {
         if (rewardStore == null) return;
 
-        Guid charId;
         lock (gate)
         {
             if (!bySession.TryGetValue(sessionId, out var player) || !player.CharacterId.HasValue)
                 return;
-            charId = player.CharacterId.Value;
-        }
+            Guid charId = player.CharacterId.Value;
 
-        int depth = Interlocked.Increment(ref rewardDepth);
-        if (depth > 512)
-        {
-            Interlocked.Decrement(ref rewardDepth);
-            lock (gate)
-                if (bySession.TryGetValue(sessionId, out var p))
-                    p.Enqueue(InventoryProtocol.FormatPickupErr(InventoryProtocol.ErrStorage));
-            return;
-        }
-
-        Task previous;
-        lock (gate)
-            previous = pendingByCharacter.GetValueOrDefault(charId, Task.CompletedTask);
-
-        Task? job = null;
-        job = Task.Run(async () =>
-        {
-            try
+            int depth = Interlocked.Increment(ref rewardDepth);
+            if (depth > 512)
             {
-                await previous;
-                var snapshot = rewardStore.LoadCharacterInventory(charId);
-                lock (gate)
-                {
-                    if (bySession.TryGetValue(sessionId, out var p) && p.SyncEnabled && p.CharacterId == charId)
-                        SendInventorySnapshotToPlayerLocked(p, snapshot);
-                }
-            }
-            catch (PersistenceException ex)
-            {
-                log($"INV_LOAD_FAILED char={charId:N} error={ex.Message}");
-                lock (gate)
-                    if (bySession.TryGetValue(sessionId, out var p))
-                        p.Enqueue(InventoryProtocol.FormatPickupErr(InventoryProtocol.ErrStorage));
-            }
-            finally
-            {
-                lock (gate)
-                {
-                    if (pendingByCharacter.GetValueOrDefault(charId) == job)
-                        pendingByCharacter.Remove(charId);
-                }
                 Interlocked.Decrement(ref rewardDepth);
+                player.Enqueue(InventoryProtocol.FormatPickupErr(InventoryProtocol.ErrStorage));
+                return;
             }
-        });
 
-        lock (gate)
-        {
+            Task prevChar = pendingByCharacter.GetValueOrDefault(charId, Task.CompletedTask);
+            Task prevLoad = loading.GetValueOrDefault(charId)?.Task ?? Task.CompletedTask;
+            Task previous = Task.WhenAll(prevChar, prevLoad);
+
+            Task? job = null;
+            job = Task.Run(async () =>
+            {
+                try
+                {
+                    await previous;
+                    var snapshot = rewardStore.LoadCharacterInventory(charId);
+                    lock (gate)
+                    {
+                        if (bySession.TryGetValue(sessionId, out var p) && p.SyncEnabled && p.CharacterId == charId)
+                            SendInventorySnapshotToPlayerLocked(p, snapshot);
+                    }
+                }
+                catch (PersistenceException ex)
+                {
+                    log($"INV_LOAD_FAILED char={charId:N} error={ex.Message}");
+                    lock (gate)
+                        if (bySession.TryGetValue(sessionId, out var p))
+                            p.Enqueue(InventoryProtocol.FormatPickupErr(InventoryProtocol.ErrStorage));
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        if (pendingByCharacter.GetValueOrDefault(charId) == job)
+                            pendingByCharacter.Remove(charId);
+                    }
+                    Interlocked.Decrement(ref rewardDepth);
+                }
+            });
+
             pendingByCharacter[charId] = job;
-            if (bySession.TryGetValue(sessionId, out var p) && p.CharacterId == charId)
-                p.PendingRewards = job;
+            player.PendingRewards = job;
         }
     }
 
@@ -130,6 +126,8 @@ internal sealed partial class WorldState
             Guid accountId = player.AccountId.Value;
             Guid charId = player.CharacterId.Value;
             string mapId = player.Map.Id;
+            Vector2 posSnapshot = player.Position;
+            bool allowNewClaim = false;
 
             if (worldLoot.TryGetActive(lootId, out var inst) && inst != null)
             {
@@ -139,7 +137,7 @@ internal sealed partial class WorldState
                     goto Done;
                 }
 
-                float dist = Vector2.Distance(player.Position, new Vector2(inst.Record.PosX, inst.Record.PosZ));
+                float dist = Vector2.Distance(posSnapshot, new Vector2(inst.Record.PosX, inst.Record.PosZ));
                 if (dist > InventoryConstants.PickupRange + 0.002f)
                 {
                     player.Enqueue(InventoryProtocol.FormatPickupErr(InventoryProtocol.ErrOutOfRange, lootId, requestId));
@@ -158,6 +156,7 @@ internal sealed partial class WorldState
                     player.Enqueue(InventoryProtocol.FormatPickupErr(code, lootId, requestId));
                     goto Done;
                 }
+                allowNewClaim = true;
             }
             else
             {
@@ -177,7 +176,7 @@ internal sealed partial class WorldState
                     player.Enqueue(InventoryProtocol.FormatPickupErr(InventoryProtocol.ErrExpired, lootId, requestId));
                     goto Done;
                 }
-                // If store is available, allow DB authoritative check (e.g. post-restart idempotent retry or unknown ID -> NOT_FOUND).
+                // Runtime-missing loot strictly checks durable receipt replay only; never bypass runtime validation for ACTIVE DB rows.
                 if (rewardStore == null)
                 {
                     player.Enqueue(InventoryProtocol.FormatPickupErr(InventoryProtocol.ErrNotFound, lootId, requestId));
@@ -219,7 +218,13 @@ internal sealed partial class WorldState
                     long txStart = Stopwatch.GetTimestamp();
                     try
                     {
-                        claim = rewardStore.CommitLootClaim(lootId, requestId, accountId, charId, mapId, DateTime.UtcNow);
+                        claim = allowNewClaim
+                            ? rewardStore.CommitLootClaim(
+                                lootId, requestId, accountId, charId, mapId,
+                                posSnapshot.X, posSnapshot.Y, InventoryConstants.PickupRange + 0.002f,
+                                claimerIsAlive: true,
+                                utcClock: static () => DateTime.UtcNow)
+                            : rewardStore.TryReplayLootClaim(lootId, requestId, accountId, charId);
                     }
                     finally
                     {
@@ -245,12 +250,16 @@ internal sealed partial class WorldState
                                 Player? notifyTarget = sessionNow ?? onlineOwner;
                                 if (notifyTarget != null && notifyTarget.SyncEnabled)
                                 {
-                                    for (int i = 0; i < claim.Mutations.Count; i++)
+                                    if (claim.ResultingRevision > notifyTarget.LastEnqueuedInventoryRevision)
                                     {
-                                        var m = claim.Mutations[i];
-                                        notifyTarget.Enqueue(InventoryProtocol.FormatInventoryDelta(
-                                            charId, claim.ResultingRevision, m.SlotIndex,
-                                            m.ItemDefinitionId, m.NewQuantity, m.ItemInstanceId));
+                                        for (int i = 0; i < claim.Mutations.Count; i++)
+                                        {
+                                            var m = claim.Mutations[i];
+                                            notifyTarget.Enqueue(InventoryProtocol.FormatInventoryDelta(
+                                                charId, claim.ResultingRevision, m.SlotIndex,
+                                                m.ItemDefinitionId, m.NewQuantity, m.ItemInstanceId));
+                                        }
+                                        notifyTarget.LastEnqueuedInventoryRevision = claim.ResultingRevision;
                                     }
                                     notifyTarget.Enqueue(InventoryProtocol.FormatPickupOk(
                                         lootId, requestId, claim.ItemDefinitionId, claim.GrantedQuantity, claim.ResultingRevision));
@@ -272,6 +281,8 @@ internal sealed partial class WorldState
                                 {
                                     LootClaimStatus.OwnerProtected => InventoryProtocol.ErrOwnerProtected,
                                     LootClaimStatus.WrongMap => InventoryProtocol.ErrWrongMap,
+                                    LootClaimStatus.OutOfRange => InventoryProtocol.ErrOutOfRange,
+                                    LootClaimStatus.Dead => InventoryProtocol.ErrDead,
                                     LootClaimStatus.InventoryFull => InventoryProtocol.ErrInvFull,
                                     LootClaimStatus.AlreadyClaimed => InventoryProtocol.ErrAlreadyClaimed,
                                     LootClaimStatus.Unauthorized => InventoryProtocol.ErrUnauthorized,

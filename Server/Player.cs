@@ -19,6 +19,7 @@ internal sealed class Player : ICombatActor
     public Task PendingRewards { get; set; } = Task.CompletedTask;
     public long Exp { get; set; }
     public bool ExpSubscribed { get; set; }
+    public long LastEnqueuedInventoryRevision { get; set; } = -1;
 
     public void SendProgress(int gain, int levels)
     {

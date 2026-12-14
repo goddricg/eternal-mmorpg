@@ -944,6 +944,12 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         if (notice == null || (!string.IsNullOrEmpty(localCharacterId) && notice.CharacterId != localCharacterId))
             return;
+        if (notice.Revision < inventoryRevision)
+        {
+            inInventorySnapshot = false;
+            stagedInventorySlots.Clear();
+            return;
+        }
         inInventorySnapshot = true;
         inventorySnapshotCharId = notice.CharacterId;
         inventoryCapacity = notice.Capacity;
