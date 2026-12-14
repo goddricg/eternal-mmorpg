@@ -1,0 +1,16 @@
+{
+  "id":"Redweir_MarketSlice", "width":32, "depth":40, "cellSize":0.5,
+  "safe":true, "spawn":[0,0], "warpGates":[],
+  "regions":[
+    {"kind":"water","bounds":[6,-20,16,20]},
+    {"kind":"quay","bounds":[5.5,-20,6,20]},
+    {"kind":"house","bounds":[-8,-3,-4,2]},
+    {"kind":"house","bounds":[-8,2,-4,7]},
+    {"kind":"house","bounds":[-8,7,-4,12]},
+    {"kind":"house","bounds":[-8,-11,-4,-6]},
+    {"kind":"stall","bounds":[-4,2,-2,5.5]},
+    {"kind":"stall","bounds":[-4,-10,-2,-6.5]},
+    {"kind":"tree","bounds":[4,6,5,7]},
+    {"kind":"tree","bounds":[4,-6,5,-5]}
+  ]
+}

@@ -22,12 +22,24 @@ namespace Eternal.Shared
             IsSafeZone = isSafeZone;
         }
 
-        public bool Contains(Vector2 p) => Math.Abs(p.X) <= Limits.X && Math.Abs(p.Y) <= Limits.Y;
-        public bool AtGate(Vector2 p) => Vector2.Distance(p, Gate) <= Radius;
+        public readonly MarketGrid Grid;
+        private Map(MarketGrid grid)
+        {
+            Grid = grid;
+            Id = grid.id;
+            Limits = new Vector2(grid.width/2f, grid.depth/2f);
+            Spawn = new Vector2(grid.spawn[0],grid.spawn[1]);
+            IsSafeZone = grid.safe;
+        }
+
+        public bool Clear(Vector2 a, Vector2 b) => Grid == null || Grid.Clear(a,b);
+        public bool Contains(Vector2 p) => Math.Abs(p.X) <= Limits.X && Math.Abs(p.Y) <= Limits.Y && Clear(p,p);
+        public bool AtGate(Vector2 p) => Destination != null && Vector2.Distance(p, Gate) <= Radius;
         public bool SafeSpawn(Vector2 p) => Contains(p) && !AtGate(p);
 
         public static readonly IReadOnlyDictionary<string, Map> All = new Dictionary<string, Map>
         {
+            [MarketGrid.Name] = new Map(MarketGrid.Load()),
             ["Map_A"] = new Map("Map_A", 12, 10, 4.5f, "Map_B", -2, isSafeZone: true),
             ["Map_B"] = new Map("Map_B", 14, 10, -5.5f, "Map_A", 2, isSafeZone: false)
         };
