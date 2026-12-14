@@ -25,6 +25,7 @@ internal sealed class RemotePlayerView : IDisposable
     public float TotalVisualTravel { get; private set; }
 
     private readonly SpriteRenderer renderer;
+    private readonly AdventureActor adventure;
     private readonly Transform shadow;
     private Vector3 facing = Vector3.back;
     private float lastUpdateTime;
@@ -32,7 +33,7 @@ internal sealed class RemotePlayerView : IDisposable
     private float attackPulseTimer;
     private bool disposed;
 
-    public RemotePlayerView(EntitySnapshot initial, Sprite front, Material shadowMaterial)
+    public RemotePlayerView(EntitySnapshot initial, Material shadowMaterial)
     {
         EntityId = initial.EntityId;
         PaletteIndex = Traveler.PaletteForIdentity(initial.Tag, initial.EntityId);
@@ -46,7 +47,7 @@ internal sealed class RemotePlayerView : IDisposable
 
         var obj = new GameObject($"RemoteTraveler_{EntityId}");
         renderer = obj.AddComponent<SpriteRenderer>();
-        renderer.sprite = front;
+        adventure = new AdventureActor(renderer);
         renderer.transform.position = ServerPosition;
 
         var shadowObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -55,6 +56,7 @@ internal sealed class RemotePlayerView : IDisposable
         shadowObj.GetComponent<Renderer>().sharedMaterial = shadowMaterial;
         shadowObj.GetComponent<Collider>().enabled = false;
         shadow = shadowObj.transform;
+        Traveler.MarkIdentity(shadow, PaletteIndex);
         shadow.position = ServerPosition;
 
         if (ServerMoving)
@@ -104,15 +106,19 @@ internal sealed class RemotePlayerView : IDisposable
 
     public void TriggerHitFlash()
     {
-        if (!disposed) hitFlashTimer = 0.18f;
+        if (disposed) return;
+        adventure.NoteCombat(Time.timeAsDouble);
+        hitFlashTimer = 0.18f;
     }
 
     public void TriggerAttackVisual()
     {
-        if (!disposed) attackPulseTimer = 0.14f;
+        if (disposed) return;
+        adventure.NoteCombat(Time.timeAsDouble);
+        attackPulseTimer = 0.14f;
     }
 
-    public void TickVisual(float dt, Camera view, Sprite front, Sprite back)
+    public void TickVisual(float dt, Camera view)
     {
         if (disposed || renderer == null || view == null) return;
 
@@ -149,8 +155,9 @@ internal sealed class RemotePlayerView : IDisposable
         if (shadow != null) shadow.position = next;
 
         renderer.transform.rotation = view.transform.rotation;
-        renderer.flipX = Vector3.Dot(facing, view.transform.right) < 0f;
-        renderer.sprite = Vector3.Dot(facing, view.transform.forward) > 0.2f ? back : front;
+        if (IsDead) adventure.ClearCombat();
+        adventure.Draw(DirectionalSpriteController.Sector(facing, view.transform.forward, view.transform.right),
+            ServerMoving && !IsDead, Time.timeAsDouble);
 
         if (IsDead)
             renderer.color = new Color(0.45f, 0.45f, 0.48f, 0.72f);

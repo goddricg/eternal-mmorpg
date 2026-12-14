@@ -1,6 +1,10 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
+#ifdef SPRITE
+float4 _MainTex_TexelSize;
+float _MarketSpriteDetail;
+#endif
 float4 _ShadowTint, _WaterColor;
 float _Fade, _WindStrength, _ContactShadow;
 struct Input {float4 vertex:POSITION; float3 normal:NORMAL; float2 uv:TEXCOORD0; float4 color:COLOR;};
@@ -56,6 +60,21 @@ half4 frag(V i):SV_Target {
  half4 tex=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv);
  clip(tex.a-.42);
  c=tex.rgb;
+ // Sharpen opaque interior detail only. Keep alpha, contour and hue intact.
+ if (_MarketSpriteDetail > 0 && tex.a > .98) {
+    float2 dx=float2(_MainTex_TexelSize.x,0);
+    float2 dy=float2(0,_MainTex_TexelSize.y);
+    half4 nearSum=SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,i.uv+dx,0)
+                + SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,i.uv-dx,0)
+                + SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,i.uv+dy,0)
+                + SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,i.uv-dy,0);
+    if (nearSum.a > 3.95) {
+       float3 weights=float3(.2126,.7152,.0722);
+       float luma=dot(c,weights);
+       float contrast=(luma-dot(nearSum.rgb*.25,weights))/(luma+.05);
+       c=saturate(c*(1+clamp(contrast*_MarketSpriteDetail,-.12,.12)));
+    }
+ }
  diffuse=.6;
  n=float3(0,1,0);
  #else

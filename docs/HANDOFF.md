@@ -551,3 +551,34 @@ SAN accepted the Windows Market-Review visuals and controls. SAN also confirmed 
 Preserve Redweir's one-street scale, original Adventure sprite, palette, lighting, obstruction fade, 180° right-drag camera, left-click gold ground pulse, wheel zoom and reset, north-up minimap and server-authoritative walkability. See §6 of the specification for the mouse standard. The earlier Q/E rule remains historical for the market. Use the existing isolated [market launcher](PHASE-008A-MARKET.md) for review. Keep Bootstrap gameplay and saved accounts separate.
 
 Blender 5.3.1 background export and import passed. Unity MCP runtime, VRAM usage and batch counts remain unverified. Retain the Windows player evidence for comparisons. Stop here. 008-B requires SAN's Customization & Design Approval Gate for Character Sprite, Animation and Layered Paperdoll.
+
+## 008-B Adventure_Male_001, 14 December 2026 ICT
+
+SAN accepted 008-B1 with the [approval addendum](008B1-APPROVAL-ADDENDUM.md) and authorized the public runtime subset. Work continues only on feature/008b-adventure-male-runtime from f181706. The [Windows review report](QA-008B.md) covers source 486c68a, build hashes, test coverage and limitations. Keep the PR in draft for SAN and Mew. Do not merge or begin another phase.
+
+- Use the isolated Builds/008b/final review folder on the development machine. Play-Adventure-1.cmd launches a local preview server plus one client. Close the preview before using Play-Adventure-2.cmd for a pair. Both use the original market launcher and separate temporary databases.
+- Inspect the authenticated gameplay client separately from the Redweir preview. Both clients load the same 128 px master. They retain movement and server-derived direction. The market uses the existing 008-A mouse controls. F8 arms South neutral inspection for the local character. Face the camera at rest to see the five visible layers with two empty equipment slots. Press F8 again to return to breathing Idle.
+- Keep the original archive and large source art in the art studio. Only five source rows are shipped. Preserve the approved single flip on SE/E/NE and the precomposed animation fallback. No animated directional layer sprites, equipment artwork or 3D assets were added.
+- Outstanding acceptance covers face, scale, foot contact, flicker, the neutral composition and approved asymmetry trade-off. Full animated Paperdoll remains unverified.
+
+## 008-B follow-up after SAN's nine checks
+
+Use the local **Builds/008b-fix/Compare-Adventure.html** to inspect the paired SW and SE captures and the front at 100% and IN 150%. Launch **Builds/008b-fix/Play-Adventure-1.cmd** for an interactive check or close it before using Play-Adventure-2.cmd. The older 008b/final folder remains the original review build.
+
+Review source 6ee5489 and [updated evidence](QA-008B.md). In the new build F8 returns to a stationary pose. The four-frame Idle is reserved for recent combat events. Both lower diagonals use the resting head in the six imported walking textures. Keep the original assets intact. Confirm only the revised behavior with SAN, especially the join at the scarf and readability during movement. There is no new feature approval or permission to merge.
+
+## 008-B2B · v2.0 Windows review
+
+Use [the B2B report](QA-008B2B.md) and the local folder `Builds/008b2b`. Open Review-008B2.html to compare the captures or use Play-Adventure-1.cmd and Play-Adventure-2.cmd one at a time. The review default is 512 Bilinear. F6, F7 and F9 select the 128, 256 and 512 tiers. F10 changes the filter. F8 switches the South neutral stack. Review the face at normal and IN 150%, the two diagonal starts and stops at OUT 140%, and the 128 one-pixel tolerance before locking the art standard.
+
+The current client requires the v2 baked flag. Keep the v1 pixel correction removed. Use Tools/Import-AdventureV2.py for the pinned package and keep Studio source files and local captures outside version control. The three indices are mapped to Runtime.json in each tier. Current scope ends at SAN runtime review. Keep PR #12 in draft and reserve the public release of the new tiers for SAN.
+
+## 008-B2B · SAN accepted, synced for Mew / ChatGPT final review · 14 December 2026 ICT
+
+SAN confirmed F8 after the correction and approved all 10 manual and visual checks. The [QA report](QA-008B2B.md) records that decision under SAN manual review. Earlier requests for keyboard and visual review describe the original benchmark. SAN subsequently authorized the four local commits on the public feature branch. [PR #12](https://github.com/goddricg/eternal-mmorpg/pull/12) stays in draft for final review. Stop here before merge or Phase 009.
+
+- Fast-forwarded `feature/008b-adventure-male-runtime` from `95a74c43a4596258f22b445c49bf11e0ca4938e3` through `d7a0686`, `41d663b`, `00366f1` and `da3b4a8`. Verified the remote branch, PR head and both documentation blobs. The base remains `f181706e8648eca8312de3af7c7151088dc8d68b`.
+- Rebuilt from synced commit `da3b4a8a8ccf71e1d86c4ad875eeaf4551d78075` in `Builds/sync8b-da3b4a8`. Verified the pinned archive (464 entries), 171 runtime PNGs and four JSON files. Server publish and both Windows development builds exited 0. Unity 6000.7.0f1 reported 0 errors and 0 warnings for each build. Editor startup also logged a licensing refresh error and the initial import reported UAL0010 and UAL0013 static cleanup warnings. The rebuilt Assembly-CSharp.dll SHA-256 is `EA7DD715F818864525195CF2B10DFB3B68E88732D9AADC9FEF8282902D372F89` for both players.
+- All 11 regression suites from 003 through 007-QA, VitalsOrder, grid, market visual, tier and two-player checks, and F8 passed. The existing preview occupied 47808. The disposable grid copy used 47813 with identical assertions. The visual route used the review launcher settings on 47812. F8 passed 18/18 pairs and full RGBA equality for each tier. The 512 Bilinear character crops also matched the SAN review captures at all three zoom settings.
+- Six-client soak for 300 seconds passed with 6,096 ticks, 24.7082 ms worst tick, zero overruns and zero slow drops. Inventory and claims both totaled 945. Character and distributed EXP both totaled 13,350. All 47 isolated SQLite files passed integrity and foreign key checks. See local `results.txt`, `integrity.txt`, `artifacts.sha256`, `visual-continuity.txt` and individual logs in the rebuild folder.
+- F8 approval covers Adventure_Male_001 v2 in the stock South neutral pose with five visible layers and empty slots 06–07. Other directions, walk and combat idle use baked frames. Full animated Paperdoll, replacement outfits and first-use latency remain unverified. The approval does not establish a universal art standard.
