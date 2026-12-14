@@ -560,3 +560,9 @@ SAN accepted 008-B1 with the [approval addendum](008B1-APPROVAL-ADDENDUM.md) and
 - Inspect the authenticated gameplay client separately from the Redweir preview. Both clients load the same 128 px master. They retain movement and server-derived direction. The market uses the existing 008-A mouse controls. F8 arms South neutral inspection for the local character. Face the camera at rest to see the five visible layers with two empty equipment slots. Press F8 again to return to breathing Idle.
 - Keep the original archive and large source art in the art studio. Only five source rows are shipped. Preserve the approved single flip on SE/E/NE and the precomposed animation fallback. No animated directional layer sprites, equipment artwork or 3D assets were added.
 - Outstanding acceptance covers face, scale, foot contact, flicker, the neutral composition and approved asymmetry trade-off. Full animated Paperdoll remains unverified.
+
+## 008-B follow-up after SAN's nine checks
+
+Use the local **Builds/008b-fix/Compare-Adventure.html** to inspect the paired SW and SE captures and the front at 100% and IN 150%. Launch **Builds/008b-fix/Play-Adventure-1.cmd** for an interactive check or close it before using Play-Adventure-2.cmd. The older 008b/final folder remains the original review build.
+
+Review source 6ee5489 and [updated evidence](QA-008B.md). In the new build F8 returns to a stationary pose. The four-frame Idle is reserved for recent combat events. Both lower diagonals use the resting head in the six imported walking textures. Keep the original assets intact. Confirm only the revised behavior with SAN, especially the join at the scarf and readability during movement. There is no new feature approval or permission to merge.
