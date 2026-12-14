@@ -46,6 +46,53 @@ internal static class AdventureChecks
         return right-left+1;
     }
 
+    static Color32[] Pixels(Sprite frame)
+    {
+        var request=UnityEngine.Rendering.AsyncGPUReadback.Request(frame.texture,0);
+        request.WaitForCompletion();
+        Require(!request.hasError,"F8 readback");
+        return request.GetData<Color32>().ToArray();
+    }
+
+    internal static IEnumerator VerifyAssembly(AdventureActor actor, Sprite idle)
+    {
+        var baseline=Pixels(idle);
+        int Changes(bool visibleOnly=false)
+        {
+            var actual=Pixels(actor.Current);
+            Require(actual.Length==baseline.Length,"F8 dimensions");
+            int count=0;
+            for (int i=0; i<actual.Length; i++)
+                if ((!visibleOnly || baseline[i].a>=108 || actual[i].a>=108) &&
+                    !actual[i].Equals(baseline[i])) count++;
+            return count;
+        }
+        Require(Changes()==0,"registered RGBA");
+        for (int i=0; i<5; i++)
+        {
+            actor.SetLayerVisible(i,false);
+            yield return new WaitForEndOfFrame();
+            int changed=Changes(true);
+            Require(changed>0,"missing layer contribution "+i);
+            Debug.Log($"F8_SLOT size={idle.texture.width} slot={i+1} changed={changed}");
+            if (idle.texture.width==512)
+            {
+                Capture("F8-without-"+(i+1));
+                yield return null;
+            }
+            actor.SetLayerVisible(i,true);
+            yield return new WaitForEndOfFrame();
+            Require(Changes()==0,"layer restore "+i);
+        }
+        actor.NoteCombat(Time.timeAsDouble);
+        actor.Draw(0,false,Time.timeAsDouble);
+        Require(!actor.Layered && actor.Current==idle,"combat fallback");
+        actor.ClearCombat();
+        actor.Draw(0,false,Time.timeAsDouble);
+        Require(actor.Layered && actor.Current!=idle && Changes()==0,"combat restore");
+        Debug.Log($"F8_RGBA PASS size={idle.texture.width} pixels={baseline.Length} different=0");
+    }
+
     internal static void VerifyTextures()
     {
         var rig=AdventureActor.Data;
@@ -123,12 +170,12 @@ internal static class AdventureChecks
         Require(self.Facing == facing && a.Socket(0).localPosition==Vector3.zero, "facing or sole");
         a.ShowNeutral(true);
         yield return new WaitForEndOfFrame();
-        Require(a.Layered,"South stack");
+        Require(a.Layered && a.Current.texture!=AdventureActor.Data.animations[0].frames[0].texture,"South stack");
         int[] order = {1,3,4,2,5,6,7};
         for (int i=0;i<7;i++)
         {
             var part = a.Part(i);
-            Require(part.sortingOrder==order[i] && part.enabled==(i<5) && (part.sprite!=null)==(i<5), "layer "+i);
+            Require(part.sortingOrder==order[i] && !part.enabled && part.gameObject.activeSelf && (part.sprite!=null)==(i<5), "layer "+i);
             Require(part.transform.localPosition.x==0 && part.transform.localPosition.y==0,"registration");
         }
         Require(a.Part(5).transform.parent==a.Socket(3) && a.Part(6).transform.parent==a.Socket(4),"equipment");

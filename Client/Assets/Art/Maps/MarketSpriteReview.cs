@@ -29,6 +29,55 @@ public sealed partial class MarketView
         yield return Resources.UnloadUnusedAssets();
     }
 
+    Keyboard qaKeyboard;
+    IEnumerator PressF8()
+    {
+        InputSystem.QueueStateEvent(qaKeyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(Key.F8));
+        yield return null;
+        InputSystem.QueueStateEvent(qaKeyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
+        yield return null;
+        yield return new WaitForEndOfFrame();
+    }
+
+    IEnumerator InspectPaperdoll()
+    {
+        qaMouse=InputSystem.AddDevice<Mouse>();
+        qaKeyboard=InputSystem.AddDevice<Keyboard>();
+        orbit=-35;
+        yield return new WaitUntil(()=>self);
+        yield return new WaitForSecondsRealtime(1.5f);
+        // Freeze environmental animation for RGB comparisons in this QA player only.
+        // Input updates, network and camera zoom use real time.
+        Time.timeScale=0;
+        var actor=self.Actor;
+        foreach (int size in new[]{128,256,512})
+        foreach (var mode in new[]{FilterMode.Point,FilterMode.Bilinear})
+        {
+            AdventureActor.Select(size,mode);
+            foreach (int zoom in new[]{0,5,-4})
+            {
+                SetZoom(zoom);
+                yield return new WaitForSecondsRealtime(.65f);
+                string id=$"{size}-{mode}-{zoom}";
+                var idle=AdventureActor.Data.animations[0].frames[0];
+                if (actor.Current!=idle || actor.Layered) throw new InvalidOperationException("Expected South Idle");
+                AdventureChecks.Capture(id+"-off");
+                yield return null;
+                yield return PressF8();
+                if (!actor.Layered || actor.Current.texture==idle.texture || actor.Current.texture.filterMode!=mode)
+                    throw new InvalidOperationException("F8 did not assemble the expected tier");
+                AdventureChecks.Capture(id+"-on");
+                yield return null;
+                if (zoom==0 && mode==FilterMode.Bilinear) yield return AdventureChecks.VerifyAssembly(actor,idle);
+                yield return PressF8();
+                if (actor.Current!=idle || actor.Layered) throw new InvalidOperationException("F8 did not restore Idle");
+                Debug.Log("F8_PAIR PASS "+id);
+            }
+        }
+        Debug.Log("F8_REVIEW PASS");
+        Application.Quit();
+    }
+
     IEnumerator InspectSprites()
     {
         qaMouse=InputSystem.AddDevice<Mouse>();

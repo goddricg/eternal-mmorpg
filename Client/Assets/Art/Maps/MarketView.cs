@@ -153,6 +153,7 @@ public sealed partial class MarketView : MonoBehaviour
         mini.Apply();
         var args=Environment.GetCommandLineArgs();
         if(Array.IndexOf(args,"--market-qa")>=0) StartCoroutine(Inspect());
+        else if(Array.IndexOf(args,"--sprite-f8")>=0) StartCoroutine(InspectPaperdoll());
         else if(Array.IndexOf(args,"--sprite-bench")>=0) StartCoroutine(InspectSprites());
         else if(Array.IndexOf(args,"--sprite-lead")>=0) StartCoroutine(InspectPair(true));
         else if(Array.IndexOf(args,"--sprite-observe")>=0) StartCoroutine(InspectPair(false));
@@ -198,7 +199,8 @@ public sealed partial class MarketView : MonoBehaviour
             }
         }
         if(self && qaMouse==null && Keyboard.current!=null) ReviewKeys(Keyboard.current);
-        if(self && qaMouse==null && Keyboard.current!=null && Keyboard.current.f8Key.wasPressedThisFrame)
+        var reviewKeyboard = qaMouse==null ? Keyboard.current : qaKeyboard;
+        if(self && reviewKeyboard!=null && reviewKeyboard.f8Key.wasPressedThisFrame)
         {
             neutralReview=!neutralReview;
             self.Actor.ShowNeutral(neutralReview);

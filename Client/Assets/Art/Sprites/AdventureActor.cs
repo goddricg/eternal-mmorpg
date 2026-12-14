@@ -97,8 +97,9 @@ internal sealed class AdventureActor
     bool combatIdle;
     int sector = -1;
     bool neutral;
+    SouthPaperdoll south;
     public bool Walking { get; private set; }
-    public bool Layered => neutral && !Walking && sector == 0;
+    public bool Layered => neutral && !Walking && !combatIdle && sector == 0;
     public int Sector => sector;
     public int Frame { get; private set; }
     public Sprite Current => body.sprite;
@@ -125,8 +126,6 @@ internal sealed class AdventureActor
             sr.sharedMaterial = body.sharedMaterial;
             sr.shadowCastingMode = body.shadowCastingMode;
             sr.sortingOrder = slot.order;
-            // Keep each alpha-clipped market layer slightly closer than the previous one.
-            if (market && !slot.empty) sr.transform.localPosition = Vector3.back * (.0005f * slot.order);
             sr.sprite = slot.empty ? null : Data.parts[i];
             sr.enabled = false;
         }
@@ -157,6 +156,11 @@ internal sealed class AdventureActor
         {
             for (int i = 0; i < parts.Length; i++)
                 if (!rig.layers[i].empty) parts[i].sprite = rig.parts[i];
+            if (south)
+            {
+                UnityEngine.Object.Destroy(south);
+                south = null;
+            }
             boundSize = rig.frameSize;
             sector = -1;
         }
@@ -179,14 +183,17 @@ internal sealed class AdventureActor
             ? (int)Math.Floor(Math.Max(0, now - startTime) * clip.fps) % clip.count
             : 0;
         var sprite = clip.frames[row * clip.count + Frame];
+        if (Layered)
+        {
+            if (!south) south = body.gameObject.AddComponent<SouthPaperdoll>();
+            sprite = south.Compose(rig, parts);
+        }
         if (body.sprite != sprite) body.sprite = sprite;
-        bool layered = Layered;
-        if (body.enabled == layered) body.enabled = !layered;
-        for (int i = 0; i < parts.Length; i++)
+        // Only the hand sockets render independently of the registered canvas.
+        for (int i = 5; i < parts.Length; i++)
         {
             var sr = parts[i];
-            // Never mirror an assembled stack. Only South Neutral has registered overlays.
-            bool show = layered && sr.sprite != null;
+            bool show = Layered && sr.sprite != null;
             if (sr.enabled != show) sr.enabled = show;
         }
     }
