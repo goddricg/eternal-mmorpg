@@ -535,3 +535,7 @@ Mimi / Antigravity (Gemini Hydrogen) → Mew / Codex (GPT-6). SAN authorized the
 SAN accepted the scale of the houses, shop, street and Adventure, lighting, shadows, minimap alignment and readability behind buildings. Preserve these decisions. Architectural variation, local decoration and expanded city mapping remain future work. No new playable district was added.
 
 Runtime a89a077 responds to the requested right-button orbit, muted palette, more natural tree and river and intermittent stops during movement. Use Tools/Play-Market-Review.cmd for the side build (47812) or rebuild Market normally for the updated default client. The first market build at 47808 may still be open and still uses Q/E. No Bootstrap or gameplay server changes in this revision. Hold for SAN to review the revised visuals and movement before any merge or 008-B.
+
+### 008-A • Ground feedback and zoom • 14 Dec 2026 ICT
+
+Review build source 6da9d21 supersedes a89a077. Use Tools/Play-Market-Review.cmd. Left-click walkable ground to pulse the selected position. Right-drag still orbits. Scroll in to IN 150% or out to OUT 180% view width, then press the wheel for 100%. The river and bank backdrop extends beyond the playable grid for wide shots. SAN review remains pending on draft PR 11.
