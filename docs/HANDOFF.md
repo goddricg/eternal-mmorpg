@@ -521,5 +521,11 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
   - **Phase 007-QA: CLOSED.** Stop editing workspace upon syncing `Development Log` and `Development Roadmap`.
   - **Phase 008: NOT STARTED.** Do NOT begin Phase 008 implementation until SAN explicitly approves Scope `008-A` and passes the Customization & Design Approval Gate with Mew / ChatGPT.
 
+## Phase 008-A • 14 Dec 2026, 13:24 ICT • Awaiting visual review
 
+Mimi / Antigravity (Gemini Hydrogen) → Mew / Codex (GPT-6). SAN authorized the new slice after 007-QA, approved the generated town plan and requested a minimap matching the playable area. The map reads the same half-unit grid as the server. Project Drive contains Redweir-TopView-v1.png and the 15 captures under “008-A Visual QA 7bda8df”.
 
+- Branch feature/008a-redweir-market-slice from main 70d0821. Runtime source 7bda8df. [Draft PR #11](https://github.com/goddricg/eternal-mmorpg/pull/11) is public per SAN's latest approval. No push to main.
+- [Launch and tuning](PHASE-008A-MARKET.md) • [Windows evidence, hashes and caveats](QA-008A.md). Run Tools/Play-Market.ps1 from PowerShell to launch the standalone preview without an account, and close the client to stop its dedicated local server.
+- PASS • 11 baseline scripts plus VitalsOrder, grid movement and 13 Windows viewpoints. Review the two Bootstrap and thirteen market captures alongside the interactive scene.
+- STOP • SAN and Mew / ChatGPT must review scale, walking, camera, occlusion, palette, water and lighting before merge. No 008-B, full city or equipment work.
