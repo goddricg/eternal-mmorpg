@@ -4,17 +4,22 @@ using Eternal.Shared;
 public sealed class DirectionalSpriteController : MonoBehaviour
 {
     SpriteRenderer body;
-    Sprite[] frames;
+    Transform billboard;
+    internal AdventureActor Actor { get; private set; }
+    bool walking;
+    internal Vector3 Facing => facing;
     Vector3 facing=Vector3.back, target, confirmed;
     public Vector3 Confirmed => confirmed;
     public void Init(MarketView view,Vector3 pos)
     {
         transform.position=target=confirmed=pos;
-        frames=view.frames;
+        billboard=new GameObject("Billboard").transform;
+        billboard.SetParent(transform,false);
         body=new GameObject("Base").AddComponent<SpriteRenderer>();
-        body.transform.SetParent(transform,false);
+        body.transform.SetParent(billboard,false);
         body.sharedMaterial=view.sprite;
         body.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.TwoSided;
+        Actor=new AdventureActor(body,billboard);
         var ground=GameObject.CreatePrimitive(PrimitiveType.Sphere);
         Destroy(ground.GetComponent<Collider>());
         ground.transform.SetParent(transform,false);
@@ -45,7 +50,9 @@ public sealed class DirectionalSpriteController : MonoBehaviour
     }
     public void Advance(float dt)
     {
-        transform.position=Vector3.MoveTowards(transform.position,target,dt*Protocol.MoveSpeed);
+        var previous=transform.position;
+        transform.position=Vector3.MoveTowards(previous,target,dt*Protocol.MoveSpeed);
+        walking=(transform.position-previous).sqrMagnitude>1e-10f;
     }
     public static int Sector(Vector3 dir,Vector3 forward,Vector3 right)
     {
@@ -61,7 +68,7 @@ public sealed class DirectionalSpriteController : MonoBehaviour
         {
             facing=Quaternion.AngleAxis(-45*i,Vector3.up)*-flat;
             Face(cam,1);
-            Debug.Assert(body.sprite==frames[Mathf.Min(i,8-i)],"Frame mismatch");
+            Debug.Assert(Actor.Sector==i && body.sprite,"Frame mismatch");
             Debug.Assert((body.transform.localScale.x<0)==(i>=1 && i<=3),"Mirror mismatch");
             Debug.Assert(Mathf.Abs(body.transform.TransformPoint(Vector3.zero).y)<.001f,"Sole mismatch");
         }
@@ -72,9 +79,8 @@ public sealed class DirectionalSpriteController : MonoBehaviour
     {
         var t=cam.transform;
         int s=Sector(facing,t.forward,t.right);
-        body.sprite=frames[s<=4?s:8-s];
-        bool mirror=s>0 && s<4;
-        body.transform.rotation=t.rotation;
-        body.transform.localScale=new Vector3(mirror?-scale:scale,scale,scale);
+        billboard.rotation=t.rotation;
+        billboard.localScale=Vector3.one*scale;
+        Actor.Draw(s,walking,Time.timeAsDouble);
     }
 }

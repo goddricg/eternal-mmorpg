@@ -23,7 +23,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     private LocalConnection link;
     private Camera view;
     private SpriteRenderer player;
-    private Sprite[] frontPalettes, backPalettes;
+    private AdventureActor adventure;
+    private int lastPaletteEntity = -1;
     private Sprite[] monsterFrontPalettes, monsterBackPalettes;
     private Dictionary<string, Sprite> lootSprites;
     private Transform floor, pad, marker, shadow, localRing, targetRing;
@@ -198,14 +199,6 @@ public sealed class PrototypeWorld : MonoBehaviour
         barPixel.SetPixel(0, 0, Color.white);
         barPixel.Apply();
 
-        frontPalettes = new Sprite[Traveler.PaletteCount];
-        backPalettes = new Sprite[Traveler.PaletteCount];
-        for (int i = 0; i < Traveler.PaletteCount; i++)
-        {
-            frontPalettes[i] = Traveler.Create(false, i);
-            backPalettes[i] = Traveler.Create(true, i);
-        }
-
         monsterFrontPalettes = new Sprite[MonsterSprite.PaletteCount];
         monsterBackPalettes = new Sprite[MonsterSprite.PaletteCount];
         for (int i = 0; i < MonsterSprite.PaletteCount; i++)
@@ -216,7 +209,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         lootSprites = LootSprite.CreateCatalogSprites();
 
         player = new GameObject("Traveler").AddComponent<SpriteRenderer>();
-        player.sprite = frontPalettes[0];
+        adventure = new AdventureActor(player);
 
         var args = Environment.GetCommandLineArgs();
         worldTesting = Array.IndexOf(args, "--world-test") >= 0;
@@ -629,6 +622,11 @@ public sealed class PrototypeWorld : MonoBehaviour
     private void HandleSelf(EntitySnapshot state)
     {
         localEntityId = state.EntityId;
+        if (localTag != state.Tag || localEntityId != lastPaletteEntity)
+        {
+            lastPaletteEntity = localEntityId;
+            Traveler.MarkIdentity(shadow, Traveler.PaletteForIdentity(state.Tag, localEntityId));
+        }
         localTag = state.Tag;
         screenState = ClientScreenState.InWorld;
         var next = Map.All[state.MapId];
@@ -761,7 +759,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             return;
         }
         int palette = Traveler.PaletteForIdentity(state.Tag, state.EntityId);
-        var created = new RemotePlayerView(state, frontPalettes[palette], shadowMat);
+        var created = new RemotePlayerView(state, shadowMat);
         remotes[state.EntityId] = created;
         if (logEvent)
             Debug.Log($"MP REMOTE_SPAWN {state.EntityId} {state.Tag} {state.MapId} palette={palette} remotes={remotes.Count}");
@@ -1289,9 +1287,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         var rotation = Quaternion.Euler(36, 35 + yaw, 0);
         view.transform.SetPositionAndRotation(player.transform.position - rotation * Vector3.forward * 18, rotation);
         player.transform.rotation = rotation;
-        player.flipX = Vector3.Dot(facing, view.transform.right) < 0;
-        int palette = Traveler.PaletteForIdentity(localTag, localEntityId);
-        player.sprite = Vector3.Dot(facing, view.transform.forward) > .2f ? backPalettes[palette] : frontPalettes[palette];
+        adventure.Draw(DirectionalSpriteController.Sector(facing, view.transform.forward, view.transform.right),
+            localMoving && !localDead, Time.timeAsDouble);
     }
 
     private bool SelectGround(Vector2 screen)
@@ -1390,7 +1387,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
 
         foreach (var remote in remotes.Values)
-            remote.TickVisual(Time.deltaTime, view, frontPalettes[remote.PaletteIndex], backPalettes[remote.PaletteIndex]);
+            remote.TickVisual(Time.deltaTime, view);
 
         foreach (var monster in monsters.Values)
             monster.TickVisual(Time.deltaTime, view, monsterFrontPalettes[monster.PaletteIndex], monsterBackPalettes[monster.PaletteIndex]);

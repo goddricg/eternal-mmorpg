@@ -4,6 +4,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 import combat_fixture as fx
 
+adventure = os.getenv("ETERNAL_ADVENTURE_QA")=="1"
 review = os.getenv("ETERNAL_MARKET_REVIEW")=="1"
 fx.addr = ("127.0.0.1", 47812 if review else 47808)
 base = Path(tempfile.mkdtemp(dir=fx.root, prefix="visual008-"))
@@ -15,15 +16,20 @@ try:
         s.sendall(b"HELLO 1\nSYNC 1\nMOVE Redweir_MarketSlice 0 2 -2\n")
         start=time.time()
         with subprocess.Popen([market/"EternalMarket.exe","--port",str(fx.addr[1]),"--market-qa",
+                               *(["--adventure-qa"] if adventure else []),
                                "-screen-width","1920","-screen-height","1080","-screen-fullscreen","0",
                                "-logFile",base/"player.log"]) as player:
+            sent = False
             while player.poll() is None:
                 try:
-                    player.wait(timeout=4)
+                    player.wait(timeout=1 if adventure else 4)
                 except subprocess.TimeoutExpired:
                     if time.time()-start>90:
                         player.kill()
                         raise RuntimeError("QA player timed out")
+                    if adventure and not sent and (base/"player.log").exists() and "ADVENTURE_PEER_READY" in (base/"player.log").read_text(errors="replace"):
+                        s.sendall(b"MOVE Redweir_MarketSlice 0 -2 -2\n")
+                        sent=True
                     s.sendall(b"PING\n")
             assert player.returncode==0
         s.sendall(b"BYE\n")
@@ -49,3 +55,12 @@ for name,expected in [("front","1"),("behind","0.3"),("diagonal","0.3"),("sprite
     line=next(v for v in evidence.splitlines() if v.startswith("SHOT "+name+" "))
     assert " alpha="+expected+" " in line,line
 print("PASS shots, picks, positions, angles, fading, peer")
+
+if adventure:
+    for check in ("CLIPS PASS","STACK PASS","PEER PASS","LOCAL frames=63 idle=True"):
+        assert "ADVENTURE_"+check in evidence,check
+    for name in ("south-layers","south-idle","peer-walk"):
+        path=market/(name+".png")
+        assert path.stat().st_mtime>=start
+        shutil.copyfile(path,base/path.name)
+    print("PASS Adventure clip timing, sockets, neutral stack, fallback, remote and local playback")

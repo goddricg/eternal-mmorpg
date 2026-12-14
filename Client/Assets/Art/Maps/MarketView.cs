@@ -34,6 +34,7 @@ public sealed class MarketView : MonoBehaviour
     float orbit=-70;
     bool dragging;
     Mouse qaMouse;
+    bool neutralReview;
     public Shader pulseShader;
     GameObject pulse;
     Material pulseMaterial;
@@ -192,6 +193,11 @@ public sealed class MarketView : MonoBehaviour
                     break;
             }
         }
+        if(self && Keyboard.current!=null && Keyboard.current.f8Key.wasPressedThisFrame)
+        {
+            neutralReview=!neutralReview;
+            self.Actor.ShowNeutral(neutralReview);
+        }
         var m=qaMouse??Mouse.current;
         if(!self || m==null)return;
         var cursor=m.position.ReadValue();
@@ -244,6 +250,9 @@ public sealed class MarketView : MonoBehaviour
     void OnGUI()
     {
         if(!mini)return;
+        if(neutralReview && self)
+            GUI.Box(new Rect(18,18,310,30),self.Actor.Layered ? "South neutral layers   |   F8 resume" :
+                "F8 layers armed   |   stand still facing camera");
         var box=Panel;
         void Fill(Rect r,Color c){GUI.color=c;GUI.DrawTexture(r,Texture2D.whiteTexture);GUI.color=Color.white;}
         var dark=new Color(.115f,.09f,.12f,.94f);
@@ -324,6 +333,14 @@ public sealed class MarketView : MonoBehaviour
     {
         yield return new WaitUntil(()=>self);
         yield return null;
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"--adventure-qa")>=0)
+        {
+            float savedOrbit=orbit;
+            orbit=-35;
+            yield return null;
+            yield return AdventureChecks.Run(self, actors, cam);
+            orbit=savedOrbit;
+        }
         float original=orbit;
         UpdateOrbit(true,true,0,true);
         UpdateOrbit(false,true,900,false);
@@ -361,6 +378,7 @@ public sealed class MarketView : MonoBehaviour
         using var batches=ProfilerRecorder.StartNew(ProfilerCategory.Render,"Total Batches Count");
         var wait=new WaitForSecondsRealtime(.65f);
         var timing=new FrameTiming[1];
+        int walkFrames=0;
         foreach(var step in new (string name,float x,float z,float yaw)[]{
             ("arrival",0,0,-70),("center",0,0,0),("left",0,0,-90),("right",0,0,90),("front",-3,0,-90),
             ("behind",-3,0,55),("diagonal",-3,0,0),("sprite",-3,0,-70),
@@ -400,6 +418,7 @@ public sealed class MarketView : MonoBehaviour
                     ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(Application.dataPath,"..","click.png"));
                     captured=true;
                 }
+                if(self.Actor.Walking) walkFrames|=1<<self.Actor.Frame;
                 var current=self.transform.position;
                 var old=Vector3.MoveTowards(legacy,self.Confirmed,6*Time.deltaTime);
                 if(Vector3.Distance(from,current)>.5f && Vector3.Distance(goal,current)>.5f && Time.deltaTime>0)
@@ -439,6 +458,8 @@ public sealed class MarketView : MonoBehaviour
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(Application.dataPath,"..",step.name+".png"));
             yield return wait;
         }
+        Debug.Assert(walkFrames==63 && !self.Actor.Walking,"Adventure walk cycle mismatch");
+        Debug.Log("ADVENTURE_LOCAL frames="+walkFrames+" idle="+!self.Actor.Walking);
         InputSystem.RemoveDevice(qaMouse);
         qaMouse=null;
         Application.Quit();

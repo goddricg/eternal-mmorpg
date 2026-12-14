@@ -7,6 +7,16 @@ internal static class Traveler
 {
     public const int PaletteCount = 4;
 
+    // Preserve identity on the Bootstrap ground marker without tinting approved sprites.
+    public static void MarkIdentity(Transform marker, int palette)
+    {
+        Color[] colors = { new Color32(224,162,74,255), new Color32(90,168,233,255),
+            new Color32(58,198,136,255), new Color32(232,123,164,255) };
+        var properties = new MaterialPropertyBlock();
+        properties.SetColor("_BaseColor", colors[palette]);
+        marker.GetComponent<Renderer>().SetPropertyBlock(properties);
+    }
+
     public static int PaletteForEntity(int entityId) =>
         entityId > 0 ? (entityId - 1) % PaletteCount : 0;
 
