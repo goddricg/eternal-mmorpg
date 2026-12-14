@@ -551,3 +551,12 @@ SAN accepted the Windows Market-Review visuals and controls. SAN also confirmed 
 Preserve Redweir's one-street scale, original Adventure sprite, palette, lighting, obstruction fade, 180° right-drag camera, left-click gold ground pulse, wheel zoom and reset, north-up minimap and server-authoritative walkability. See §6 of the specification for the mouse standard. The earlier Q/E rule remains historical for the market. Use the existing isolated [market launcher](PHASE-008A-MARKET.md) for review. Keep Bootstrap gameplay and saved accounts separate.
 
 Blender 5.3.1 background export and import passed. Unity MCP runtime, VRAM usage and batch counts remain unverified. Retain the Windows player evidence for comparisons. Stop here. 008-B requires SAN's Customization & Design Approval Gate for Character Sprite, Animation and Layered Paperdoll.
+
+## 008-B Adventure_Male_001, 14 December 2026 ICT
+
+SAN accepted 008-B1 with the [approval addendum](008B1-APPROVAL-ADDENDUM.md) and authorized the public runtime subset. Work continues only on feature/008b-adventure-male-runtime from f181706. The [Windows review report](QA-008B.md) covers source 486c68a, build hashes, test coverage and limitations. Keep the PR in draft for SAN and Mew. Do not merge or begin another phase.
+
+- Use the isolated Builds/008b/final review folder on the development machine. Play-Adventure-1.cmd launches a local preview server plus one client. Close the preview before using Play-Adventure-2.cmd for a pair. Both use the original market launcher and separate temporary databases.
+- Inspect the authenticated gameplay client separately from the Redweir preview. Both clients load the same 128 px master. They retain movement and server-derived direction. The market uses the existing 008-A mouse controls. F8 arms South neutral inspection for the local character. Face the camera at rest to see the five visible layers with two empty equipment slots. Press F8 again to return to breathing Idle.
+- Keep the original archive and large source art in the art studio. Only five source rows are shipped. Preserve the approved single flip on SE/E/NE and the precomposed animation fallback. No animated directional layer sprites, equipment artwork or 3D assets were added.
+- Outstanding acceptance covers face, scale, foot contact, flicker, the neutral composition and approved asymmetry trade-off. Full animated Paperdoll remains unverified.
