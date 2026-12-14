@@ -476,4 +476,33 @@ Mew built the Windows Unity side build and published the .NET server. Updated ex
 - **Next Authorized Action**:
   - Phase 007-F closed & merged into `main` via PR #9 (`https://github.com/goddricg/eternal-mmorpg/pull/9`). **STOP and await explicit SAN approval before beginning Phase 007-QA or Phase 008.**
 
+## Phase 007-QA — Integrated Gameplay Loop Validation & Stabilization (Automated QA + 30m Soak + Full Regressions + SAN Manual QA 5/5 PASS; PR #10 Pending Explicit Merge Approval), 2026-12-14
+
+- **Date / Time**: 2026-12-14 12:48 +07:00 (2026-12-14 05:48 UTC)
+- **Agent / Model**: Mimi / Antigravity (`Gemini Hydrogen`) — Single Writer on `D:\Eternal MMORPG`
+- **Branch & Base Checkpoint**: `feature/007qa-gameplay-integration` from approved `main` **`2bbbd409930a10582c399edd152001bea50f0cfa`**
+- **Draft PR #10**: `https://github.com/goddricg/eternal-mmorpg/pull/10` (`Draft`, pending explicit SAN Merge approval)
+- **SAN Manual Acceptance (`2026-12-14 12:48 +07:00`)**: **PASS (5/5)** via `.\Tools\Play-Local.ps1 -Players 2` (`EternalServer` PID `33240`, Clients PIDs `2968` & `36724`) — Account/Map isolation, Combat/EXP/Lv 2, Ground Loot/Animated Hand Cursor/Thai non-owner alert, Inventory `I`/Stack/Death `0%` loss, Logout/Relogin persistence all confirmed by SAN.
+- **Mew Code Review Findings Fixed (Root-Cause Verified)**:
+  - **Finding A (Runtime-missing Loot Authorization)**: Split durable claim replay (`TryReplayLootClaim`, strictly read-only returning `NotFound` for untracked `ACTIVE` DB rows) from `CommitLootClaim`; added DB Euclidean distance (`claimerPosX, claimerPosZ, maxPickupRange` vs `world_loot.pos_x, pos_z`) and alive checks (`claimerIsAlive` + `character_stats.current_hp > 0`) inside `BEGIN IMMEDIATE`.
+  - **Finding B (Pickup Expiration vs DB Contention)**: Linearized expiration/protection evaluation inside `CommitLootClaim` via `Func<DateTime>? utcClock` sampled strictly **after** `BeginImmediate(conn)` acquires the exclusive SQLite write lock (eliminating stale pre-lock timestamps).
+  - **Finding C (Pending Operation Ordering)**: Unified `WorldInventory.HandleGetInventory` under a single atomic `lock (gate)` awaiting `pendingByCharacter` + `loading`; added `Player.LastEnqueuedInventoryRevision` monotonic guard on server snapshot/delta enqueues and `notice.Revision < inventoryRevision` rejection in `Client/Assets/PrototypeWorld.cs`.
+  - **Telemetry Upgrade (`Server/ServerMetrics.cs`)**: Added zero-alloc ring P95/P99 tick percentile calculation (`tick_p95_ms`, `tick_p99_ms`), 50 ms budget overruns (`tick_overruns`), and `WorkingSet64` MB (`mem_mb`).
+- **Changed Files**:
+  - `Server/Persistence/Models.cs`, `Server/Persistence/IPersistenceStore.cs`, `Server/Persistence/InventoryPersistence.cs`, `Server/Player.cs`, `Server/ServerMetrics.cs`, `Server/WorldInventory.cs`, `Client/Assets/PrototypeWorld.cs`
+  - `Tests/VitalsOrder/InventoryChecks.cs`, `Tests/combat_fixture.py`, `Tests/phase007qa.py`, `Tests/phase007_soak.py`
+  - `docs/PHASE-007-QA-REPORT.md`, `docs/HANDOFF.md`, `README.md`
+- **Matching Build Hashes (Identical Across All Verified Suites)**:
+  - `Builds/Server/EternalServer.dll`: `5429d2a55a880bed4f5e707b7effaf808af9513eaf19341caa31b365bf118238`
+  - `Builds/Server/Eternal.Shared.dll` == `Client/Assets/Eternal.Shared.dll`: `3a73c9d04b350e6d7f2b90b452e199bdb76cb466297783ba624461ce37ce411d`
+  - `Builds/Client/Eternal_Data/Managed/Assembly-CSharp.dll` (`Builds/phase007qa-build.log`, `0 errors / 0 warnings`): `e48f5d94cb4fbc14224414effef07ee7aa7fc38ef68fa5dd0417632709e30c2e`
+- **Verification & Telemetry Summary (Full Detail in `docs/PHASE-007-QA-REPORT.md`)**:
+  - `dotnet run --project Tests/VitalsOrder`: **PASS** (`0`) — incl. Finding A & B (`280ms` SQLite WAL contention test + exact 30s/45s equality).
+  - `python -B Tests/phase007qa.py` (`Builds/phase007qa-test/tmp_lpbqm3p`): **PASS** (`0`) — full continuous non-resetting DB loop (`#1–#18`), live Finding A/B/C, 6/7-client multiplayer sync, security audit, hard crash recovery, `integrity_check = ok`, and live 2-client Unity `--inv-test` (`0` exceptions).
+  - `python -B -u Tests/phase007_soak.py --duration 1800 --clients 6` (`Builds/phase007qa-soak/tmp2a76dual`): **PASS (`1,800s / 30m`)** — `ticks=36,114`, `tick_avg=0.0452 ms`, `p95=0.1010 ms`, `p99=0.1560 ms`, `max=10.8907 ms`, `overruns=0`, `mem 68.27 -> 63.73 MB` (`peak 69.25 MB`), `cpu=0.44%`, `net_msgs=1,634,612`, `net_q_max=55`, `reward_q_max=3`, `inv_q_max=7`, `slow_drops=0`, `pickups=3,691`, `inv_items=5,921 == claims=5,921`, `kills=3,200`, `char_exp=80,000 == share_exp=80,000`, `integrity_check=ok`, `foreign_key_check=[]`.
+  - **Full Regression Suite**: `phase007f.py`, `phase007e.py`, `phase007d.py`, `phase007c.py`, `phase007b.py`, `phase007a.py`, `phase006.py`, `phase005.py`, `phase004.py`, `phase003.py` — **ALL PASS** (`exit 0`).
+- **Next Authorized Action**:
+  - Updated `docs/PHASE-007-QA-REPORT.md` and `docs/HANDOFF.md` with SAN Manual Acceptance `5/5 PASS`; awaiting **explicit SAN Merge approval on PR #10**. Post-merge: sync `main` SHA + `Stable Core Gameplay Baseline` to Development Log, Roadmap, and `docs/HANDOFF.md`, then **STOP** — do NOT start Phase 008 until passing the Customization & Design Approval Gate from SAN and Mew / ChatGPT.
+
+
 

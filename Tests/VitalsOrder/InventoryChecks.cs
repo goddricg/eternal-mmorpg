@@ -10,9 +10,11 @@ internal static class InventoryChecks
     {
         CheckPlannerRules();
         CheckTransactionalClaimsAndOwnership(store, primaryAccountId, primaryCharacterId);
+        CheckFindingA_RuntimeMissingAndDbAuth();
+        CheckFindingB_DbContentionLinearization();
         CheckRestartClaimExclusionAndTriggerRollback();
         CheckV6ToV7MigrationPreservesExistingData();
-        Console.WriteLine("PASS inventory planner, atomic loot claims, trigger rollback, restart safety and v6->v7 migration");
+        Console.WriteLine("PASS inventory planner, atomic loot claims, Finding A/B checks, trigger rollback, restart safety and v6->v7 migration");
     }
 
     private static void CheckPlannerRules()
@@ -100,25 +102,27 @@ internal static class InventoryChecks
         var settlement = store.CommitKillSettlement(reward, new[] { new DamageCredit(accountIdA, charIdA, 120) }, plan);
         Require(settlement.LootRecorded && settlement.SpawnedLoot.Count == 3, "Expected 3 seeded loot rows.");
 
+        const float range = InventoryConstants.PickupRange + 0.002f;
+
         // Unauthorized character ownership mismatch
-        var unauth = store.CommitLootClaim(loot1, "req-u", accountB.AccountId, charIdA, "Map_B", now.AddSeconds(1));
+        var unauth = store.CommitLootClaim(loot1, "req-u", accountB.AccountId, charIdA, "Map_B", 2.0f, 2.2f, range, true, () => now.AddSeconds(1));
         Require(unauth.Status == LootClaimStatus.Unauthorized, "Wrong account must receive Unauthorized.");
 
         // Wrong map rejection
-        var wrongMap = store.CommitLootClaim(loot1, "req-m", accountIdA, charIdA, "Map_A", now.AddSeconds(1));
+        var wrongMap = store.CommitLootClaim(loot1, "req-m", accountIdA, charIdA, "Map_A", 2.0f, 2.2f, range, true, () => now.AddSeconds(1));
         Require(wrongMap.Status == LootClaimStatus.WrongMap, "Wrong map must receive WrongMap.");
 
         // Non-owner blocked during 30s protection
-        var protectedRes = store.CommitLootClaim(loot1, "req-p", accountB.AccountId, charB, "Map_B", now.AddSeconds(10));
+        var protectedRes = store.CommitLootClaim(loot1, "req-p", accountB.AccountId, charB, "Map_B", 2.0f, 2.2f, range, true, () => now.AddSeconds(10));
         Require(protectedRes.Status == LootClaimStatus.OwnerProtected, "Non-owner during 30s window must receive OwnerProtected.");
 
         // Valid owner claim
-        var ok1 = store.CommitLootClaim(loot1, "req-ok-1", accountIdA, charIdA, "Map_B", now.AddSeconds(5));
+        var ok1 = store.CommitLootClaim(loot1, "req-ok-1", accountIdA, charIdA, "Map_B", 2.0f, 2.2f, range, true, () => now.AddSeconds(5));
         Require(ok1.Status == LootClaimStatus.Ok && !ok1.IsDuplicateReplay && ok1.GrantedQuantity == 3 && ok1.ResultingRevision == 1,
             "Expected clean owner claim ok1.");
 
         // Idempotent replay with exact same lootId + requestId + claimer
-        var replay = store.CommitLootClaim(loot1, "req-ok-1", accountIdA, charIdA, "Map_B", now.AddSeconds(6));
+        var replay = store.CommitLootClaim(loot1, "req-ok-1", accountIdA, charIdA, "Map_B", 2.0f, 2.2f, range, true, () => now.AddSeconds(6));
         Require(replay.Status == LootClaimStatus.Ok && replay.IsDuplicateReplay && replay.Mutations.Count == 0,
             "Exact same requestId replay must return idempotent success with zero new mutations.");
         var invAAfter = store.LoadCharacterInventory(charIdA);
@@ -126,18 +130,18 @@ internal static class InventoryChecks
             "Replay must never duplicate item quantity or bump revision twice.");
 
         // Duplicate claim attempt with different requestId / claimer
-        var dupSelf = store.CommitLootClaim(loot1, "req-ok-2", accountIdA, charIdA, "Map_B", now.AddSeconds(7));
+        var dupSelf = store.CommitLootClaim(loot1, "req-ok-2", accountIdA, charIdA, "Map_B", 2.0f, 2.2f, range, true, () => now.AddSeconds(7));
         Require(dupSelf.Status == LootClaimStatus.AlreadyClaimed, "Second requestId on claimed loot must reject AlreadyClaimed.");
-        var dupOther = store.CommitLootClaim(loot1, "req-other", accountB.AccountId, charB, "Map_B", now.AddSeconds(32));
+        var dupOther = store.CommitLootClaim(loot1, "req-other", accountB.AccountId, charB, "Map_B", 2.0f, 2.2f, range, true, () => now.AddSeconds(32));
         Require(dupOther.Status == LootClaimStatus.AlreadyClaimed, "Public window must not allow re-claiming claimed loot.");
 
         // Public pickup window (31-45s) succeeds for non-owner B
-        var pubClaim = store.CommitLootClaim(loot2, "req-pub-b", accountB.AccountId, charB, "Map_B", now.AddSeconds(31));
+        var pubClaim = store.CommitLootClaim(loot2, "req-pub-b", accountB.AccountId, charB, "Map_B", 2.2f, 2.0f, range, true, () => now.AddSeconds(31));
         Require(pubClaim.Status == LootClaimStatus.Ok && pubClaim.GrantedQuantity == 1 && pubClaim.ResultingRevision == 1,
             "Non-owner claim during 31-45s public window should succeed.");
 
         // Expiration before claim at >=45s transitions loot to EXPIRED without granting item
-        var expClaim = store.CommitLootClaim(loot3, "req-exp", accountIdA, charIdA, "Map_B", now.AddSeconds(46));
+        var expClaim = store.CommitLootClaim(loot3, "req-exp", accountIdA, charIdA, "Map_B", 2.4f, 2.2f, range, true, () => now.AddSeconds(46));
         Require(expClaim.Status == LootClaimStatus.Expired, "Claim at/after 45s must fail with Expired.");
         var invACheck = store.LoadCharacterInventory(charIdA);
         Require(invACheck.Revision == 1 && invACheck.Slots.Count == 1 && invACheck.Slots[0].Quantity == 3,
@@ -165,9 +169,9 @@ internal static class InventoryChecks
             string.Equals(id, ItemCatalog.TestMaterial002Id, StringComparison.Ordinal)
                 ? nonStackDef
                 : (ItemCatalog.TryGet(id, out var d) ? d : null);
-        Require(store.CommitLootClaim(nsLoot1, "req-ns1", accountNs.AccountId, charNs, "Map_B", now.AddSeconds(2), nsResolver).Status == LootClaimStatus.Ok,
+        Require(store.CommitLootClaim(nsLoot1, "req-ns1", accountNs.AccountId, charNs, "Map_B", 1.0f, 1.0f, range, true, () => now.AddSeconds(2), nsResolver).Status == LootClaimStatus.Ok,
             "First non-stackable claim should succeed.");
-        Require(store.CommitLootClaim(nsLoot2, "req-ns2", accountNs.AccountId, charNs, "Map_B", now.AddSeconds(3), nsResolver).Status == LootClaimStatus.Ok,
+        Require(store.CommitLootClaim(nsLoot2, "req-ns2", accountNs.AccountId, charNs, "Map_B", 1.1f, 1.0f, range, true, () => now.AddSeconds(3), nsResolver).Status == LootClaimStatus.Ok,
             "Second non-stackable claim should succeed.");
         var invNs = store.LoadCharacterInventory(charNs);
         Require(invNs.Slots.Count == 2 && invNs.Slots[0].Quantity == 1 && invNs.Slots[1].Quantity == 1 &&
@@ -190,9 +194,9 @@ internal static class InventoryChecks
             });
         store.CommitKillSettlement(new KillReward(runId, 9002, accountC.AccountId, charC, MonsterCatalog.TestMonster001Id, 100002, 1),
             new[] { new DamageCredit(accountC.AccountId, charC, 120) }, fullPlan);
-        var fill1 = store.CommitLootClaim(fullLoot1, "req-f1", accountC.AccountId, charC, "Map_B", now.AddSeconds(2));
+        var fill1 = store.CommitLootClaim(fullLoot1, "req-f1", accountC.AccountId, charC, "Map_B", 1.0f, 1.0f, range, true, () => now.AddSeconds(2));
         Require(fill1.Status == LootClaimStatus.Ok, "Filling slot 0 with TestMaterial_001 x3 should succeed.");
-        var fail2 = store.CommitLootClaim(fullLoot2, "req-f2", accountC.AccountId, charC, "Map_B", now.AddSeconds(3));
+        var fail2 = store.CommitLootClaim(fullLoot2, "req-f2", accountC.AccountId, charC, "Map_B", 1.2f, 1.0f, range, true, () => now.AddSeconds(3));
         Require(fail2.Status == LootClaimStatus.InventoryFull, "Adding distinct item when 0 empty slots remain must reject InventoryFull.");
         var invC = store.LoadCharacterInventory(charC);
         Require(invC.Revision == 1 && invC.Slots.Count == 1 && invC.Slots[0].Quantity == 3,
@@ -227,8 +231,10 @@ internal static class InventoryChecks
             store.CommitKillSettlement(new KillReward(Guid.NewGuid(), 101, acc.AccountId, ch, MonsterCatalog.TestMonster001Id, 100001, 1),
                 new[] { new DamageCredit(acc.AccountId, ch, 120) }, plan);
 
+            const float range = InventoryConstants.PickupRange + 0.002f;
+
             // Claim lootClaimed and mark lootExpired expired -> simulate restart -> #22 only lootActive rehydrates
-            Require(store.CommitLootClaim(lootClaimed, "rb-1", acc.AccountId, ch, "Map_B", now.AddSeconds(2)).Status == LootClaimStatus.Ok,
+            Require(store.CommitLootClaim(lootClaimed, "rb-1", acc.AccountId, ch, "Map_B", 0f, 0.2f, range, true, () => now.AddSeconds(2)).Status == LootClaimStatus.Ok,
                 "Expected lootClaimed claim ok.");
             Require(store.MarkWorldLootExpired(new[] { lootExpired }) == 1, "Expected 1 expired loot row.");
 
@@ -259,7 +265,7 @@ internal static class InventoryChecks
             bool threwClaimFault = false;
             try
             {
-                restarted.CommitLootClaim(lootActive, "rb-fail-1", acc.AccountId, ch, "Map_B", now.AddSeconds(6));
+                restarted.CommitLootClaim(lootActive, "rb-fail-1", acc.AccountId, ch, "Map_B", -0.2f, 0f, range, true, () => now.AddSeconds(6));
             }
             catch (PersistenceException)
             {
@@ -290,7 +296,7 @@ internal static class InventoryChecks
             bool threwMetaFault = false;
             try
             {
-                restarted.CommitLootClaim(lootActive, "rb-fail-2", acc.AccountId, ch, "Map_B", now.AddSeconds(8));
+                restarted.CommitLootClaim(lootActive, "rb-fail-2", acc.AccountId, ch, "Map_B", -0.2f, 0f, range, true, () => now.AddSeconds(8));
             }
             catch (PersistenceException)
             {
@@ -312,7 +318,7 @@ internal static class InventoryChecks
             }
 
             // Retry after clearing DB fault succeeds atomically
-            var recovered = restarted.CommitLootClaim(lootActive, "rb-fail-2", acc.AccountId, ch, "Map_B", now.AddSeconds(10));
+            var recovered = restarted.CommitLootClaim(lootActive, "rb-fail-2", acc.AccountId, ch, "Map_B", -0.2f, 0f, range, true, () => now.AddSeconds(10));
             Require(recovered.Status == LootClaimStatus.Ok && recovered.ResultingRevision == 2, "Recovery claim after trigger removal must succeed.");
             Require(restarted.LoadCharacterInventory(ch).Slots[0].Quantity == 5, "Merged stack after recovery claim must equal 2 + 3 = 5.");
         }
@@ -414,10 +420,160 @@ internal static class InventoryChecks
             Require(active.Count == 1 && active[0].LootId == lootActive, "v6->v7 must preserve active world_loot and keep expired inactive.");
 
             // Claim the migrated v6 active loot to verify 'CLAIMED' CHECK constraint was upgraded cleanly!
-            var postMigClaim = migrated.CommitLootClaim(lootActive, "mig-claim-1", acc.AccountId, ch, "Map_B", now.AddSeconds(4));
+            var postMigClaim = migrated.CommitLootClaim(lootActive, "mig-claim-1", acc.AccountId, ch, "Map_B", 1.5f, -0.4f, InventoryConstants.PickupRange + 0.002f, true, () => now.AddSeconds(4));
             Require(postMigClaim.Status == LootClaimStatus.Ok && postMigClaim.ResultingRevision == 1,
                 "Post-migration claim on pre-existing v6 loot must transition to CLAIMED smoothly.");
             Require(migrated.LoadCharacterInventory(ch).Slots[0].Quantity == 3, "Expected migrated loot item in inventory.");
+        }
+        finally
+        {
+            CleanupDbFiles(dbPath);
+        }
+    }
+
+    private static void CheckFindingA_RuntimeMissingAndDbAuth()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"eternal-inv-finda-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SqlitePersistenceStore(dbPath);
+            store.InitializeAndMigrate();
+            var now = DateTime.UtcNow;
+            var acc = store.CreateAccount("find_a_u", "unused", now);
+            var ch = store.CreateCharacter(acc.AccountId, "FindAHero", "Map_B", 2f, 2f, 3, now).CharacterId;
+            var lootA = Guid.NewGuid();
+            var lootExp = Guid.NewGuid();
+            var plan = new LootRollPlan(
+                acc.AccountId, ch, "FindAHero", "Map_B", 2f, 2f,
+                now, now.AddSeconds(30), now.AddSeconds(45),
+                new[]
+                {
+                    new LootRollItem(lootA, 0, ItemCatalog.TestMaterial001Id, 2, 2.0f, 2.2f),
+                    new LootRollItem(lootExp, 1, ItemCatalog.TestMaterial002Id, 1, 2.1f, 2.2f),
+                });
+            store.CommitKillSettlement(new KillReward(Guid.NewGuid(), 201, acc.AccountId, ch, MonsterCatalog.TestMonster001Id, 100001, 1),
+                new[] { new DamageCredit(acc.AccountId, ch, 120) }, plan);
+            store.MarkWorldLootExpired(new[] { lootExp });
+
+            const float range = InventoryConstants.PickupRange + 0.002f;
+
+            // Untracked ACTIVE row cannot be claimed through TryReplayLootClaim (returns NotFound)
+            var activeReplay = store.TryReplayLootClaim(lootA, "r-untracked", acc.AccountId, ch);
+            Require(activeReplay.Status == LootClaimStatus.NotFound, "TryReplayLootClaim must refuse claiming ACTIVE rows.");
+            var expReplay = store.TryReplayLootClaim(lootExp, "r-exp", acc.AccountId, ch);
+            Require(expReplay.Status == LootClaimStatus.Expired, "TryReplayLootClaim must report Expired for EXPIRED rows.");
+
+            // CommitLootClaim directly validates Euclidean distance against DB pos_x/pos_z
+            var tooFar = store.CommitLootClaim(lootA, "r-far", acc.AccountId, ch, "Map_B", 3.90f, 2.2f, range, true, () => now.AddSeconds(1));
+            Require(tooFar.Status == LootClaimStatus.OutOfRange, "DB CommitLootClaim must reject >1.802u distance.");
+
+            // Dead player check (both claimerIsAlive=false and persisted current_hp=0)
+            var deadFlag = store.CommitLootClaim(lootA, "r-dead1", acc.AccountId, ch, "Map_B", 2.0f, 2.2f, range, false, () => now.AddSeconds(1));
+            Require(deadFlag.Status == LootClaimStatus.Dead, "CommitLootClaim must reject claimerIsAlive=false.");
+            store.SaveCharacterStats(new CharacterStatsRecord(ch, "villager", 1, 0, 5, 5, 5, 5, 5, 5, 0, 60, now.AddSeconds(2)));
+            var deadDb = store.CommitLootClaim(lootA, "r-dead2", acc.AccountId, ch, "Map_B", 2.0f, 2.2f, range, true, () => now.AddSeconds(2));
+            Require(deadDb.Status == LootClaimStatus.Dead, "CommitLootClaim must reject persisted current_hp == 0.");
+
+            // Revive to full HP and succeed within range
+            store.SaveCharacterStats(new CharacterStatsRecord(ch, "villager", 1, 0, 5, 5, 5, 5, 5, 5, 150, 60, now.AddSeconds(3)));
+            var ok = store.CommitLootClaim(lootA, "r-ok-a", acc.AccountId, ch, "Map_B", 3.79f, 2.2f, range, true, () => now.AddSeconds(3));
+            Require(ok.Status == LootClaimStatus.Ok && ok.ResultingRevision == 1, "Alive owner within 1.8u must succeed.");
+
+            // Replay matches durable receipt cleanly; mismatch returns AlreadyClaimed
+            var okReplay = store.TryReplayLootClaim(lootA, "r-ok-a", acc.AccountId, ch);
+            Require(okReplay.Status == LootClaimStatus.Ok && okReplay.IsDuplicateReplay && okReplay.GrantedQuantity == 2,
+                "TryReplayLootClaim must replay committed receipt.");
+            var badReplay = store.TryReplayLootClaim(lootA, "r-wrong-req", acc.AccountId, ch);
+            Require(badReplay.Status == LootClaimStatus.AlreadyClaimed, "TryReplayLootClaim must reject mismatched requestId.");
+        }
+        finally
+        {
+            CleanupDbFiles(dbPath);
+        }
+    }
+
+    private static void CheckFindingB_DbContentionLinearization()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"eternal-inv-findb-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SqlitePersistenceStore(dbPath);
+            store.InitializeAndMigrate();
+            var t0 = DateTime.UtcNow;
+            var accA = store.CreateAccount("find_b_a", "unused", t0);
+            var charA = store.CreateCharacter(accA.AccountId, "FindBA", "Map_B", 0f, 0f, 3, t0).CharacterId;
+            var accB = store.CreateAccount("find_b_b", "unused", t0);
+            var charB = store.CreateCharacter(accB.AccountId, "FindBB", "Map_B", 0f, 0f, 3, t0).CharacterId;
+            const float range = InventoryConstants.PickupRange + 0.002f;
+
+            // Boundary equality checks: exact 30s (protectedUntil == nowUtc -> public OK), exact 45s (expires == nowUtc -> Expired)
+            var lootEqProt = Guid.NewGuid();
+            var lootEq45 = Guid.NewGuid();
+            var eqPlan = new LootRollPlan(
+                accA.AccountId, charA, "FindBA", "Map_B", 0f, 0f,
+                t0, t0.AddSeconds(30), t0.AddSeconds(45),
+                new[]
+                {
+                    new LootRollItem(lootEqProt, 0, ItemCatalog.TestMaterial001Id, 1, 0f, 0f),
+                    new LootRollItem(lootEq45, 1, ItemCatalog.TestMaterial002Id, 1, 0f, 0f),
+                });
+            store.CommitKillSettlement(new KillReward(Guid.NewGuid(), 301, accA.AccountId, charA, MonsterCatalog.TestMonster001Id, 100001, 1),
+                new[] { new DamageCredit(accA.AccountId, charA, 120) }, eqPlan);
+
+            Require(store.CommitLootClaim(lootEqProt, "eq-29", accB.AccountId, charB, "Map_B", 0f, 0f, range, true, () => t0.AddSeconds(29.999)).Status == LootClaimStatus.OwnerProtected,
+                "Before 30s (protectedUntil > nowUtc) must stay OwnerProtected.");
+            Require(store.CommitLootClaim(lootEqProt, "eq-30", accB.AccountId, charB, "Map_B", 0f, 0f, range, true, () => t0.AddSeconds(30)).Status == LootClaimStatus.Ok,
+                "Exact 30s boundary (protectedUntil == nowUtc) must unlock public pickup.");
+            Require(store.CommitLootClaim(lootEq45, "eq-45", accA.AccountId, charA, "Map_B", 0f, 0f, range, true, () => t0.AddSeconds(45)).Status == LootClaimStatus.Expired,
+                "Exact 45s boundary (expiresUtc == nowUtc) must reject Expired.");
+
+            // Test real SQLite lock contention crossing expiration AND public protection boundaries
+            var tBase = DateTime.UtcNow;
+            var lootContendExp = Guid.NewGuid();
+            var lootContendPub = Guid.NewGuid();
+            var contendPlan = new LootRollPlan(
+                accA.AccountId, charA, "FindBA", "Map_B", 0f, 0f,
+                tBase, tBase.AddMilliseconds(90), tBase.AddMilliseconds(160),
+                new[] { new LootRollItem(lootContendExp, 0, ItemCatalog.TestMaterial001Id, 2, 0f, 0f) });
+            store.CommitKillSettlement(new KillReward(Guid.NewGuid(), 302, accA.AccountId, charA, MonsterCatalog.TestMonster001Id, 100002, 1),
+                new[] { new DamageCredit(accA.AccountId, charA, 120) }, contendPlan);
+
+            var pubPlan = new LootRollPlan(
+                accA.AccountId, charA, "FindBA", "Map_B", 0f, 0f,
+                tBase, tBase.AddMilliseconds(150), tBase.AddSeconds(30),
+                new[] { new LootRollItem(lootContendPub, 0, ItemCatalog.TestMaterial002Id, 1, 0f, 0f) });
+            store.CommitKillSettlement(new KillReward(Guid.NewGuid(), 303, accA.AccountId, charA, MonsterCatalog.TestMonster001Id, 100003, 1),
+                new[] { new DamageCredit(accA.AccountId, charA, 120) }, pubPlan);
+
+            using (var blocker = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString()))
+            {
+                blocker.Open();
+                using var bTx = blocker.BeginTransaction(System.Data.IsolationLevel.Serializable);
+                using var bCmd = blocker.CreateCommand();
+                bCmd.Transaction = bTx;
+                // First write acquires SQLite WAL write lock, blocking competing BEGIN IMMEDIATE writers until commit
+                bCmd.CommandText = "UPDATE accounts SET last_login_utc = $u WHERE account_id = $aid;";
+                bCmd.Parameters.AddWithValue("$u", tBase.ToString("O", CultureInfo.InvariantCulture));
+                bCmd.Parameters.AddWithValue("$aid", accA.AccountId.ToString("N"));
+                bCmd.ExecuteNonQuery();
+
+                // Launch claims BEFORE tBase+160ms while external SQLite writer blocks until tBase+280ms
+                LootClaimResult? expRes = null;
+                LootClaimResult? pubRes = null;
+                var thExp = Task.Run(() =>
+                    expRes = store.CommitLootClaim(lootContendExp, "c-exp", accA.AccountId, charA, "Map_B", 0f, 0f, range, true, static () => DateTime.UtcNow));
+                var thPub = Task.Run(() =>
+                    pubRes = store.CommitLootClaim(lootContendPub, "c-pub", accB.AccountId, charB, "Map_B", 0f, 0f, range, true, static () => DateTime.UtcNow));
+
+                Thread.Sleep(280);
+                bTx.Commit();
+                Task.WaitAll(thExp, thPub);
+
+                Require(expRes != null && expRes.Status == LootClaimStatus.Expired,
+                    $"Contended claim arriving before expiry but acquiring SQLite lock after expiry must fail Expired (got {expRes?.Status}).");
+                Require(pubRes != null && pubRes.Status == LootClaimStatus.Ok,
+                    $"Contended non-owner claim acquiring SQLite lock after protection ends must succeed Ok (got {pubRes?.Status}).");
+            }
         }
         finally
         {

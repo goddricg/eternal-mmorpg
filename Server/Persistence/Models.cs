@@ -98,7 +98,9 @@ internal enum LootClaimStatus
     WrongMap = 4,
     InventoryFull = 5,
     AlreadyClaimed = 6,
-    Unauthorized = 7
+    Unauthorized = 7,
+    OutOfRange = 8,
+    Dead = 9
 }
 
 internal sealed record LootClaimResult(

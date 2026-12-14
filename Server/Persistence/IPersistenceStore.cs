@@ -29,13 +29,22 @@ internal interface IPersistenceStore
     int MarkWorldLootExpired(IReadOnlyList<Guid> lootIds);
 
     CharacterInventorySnapshot LoadCharacterInventory(Guid characterId);
+    LootClaimResult TryReplayLootClaim(
+        Guid lootId,
+        string requestId,
+        Guid claimerAccountId,
+        Guid claimerCharacterId);
     LootClaimResult CommitLootClaim(
         Guid lootId,
         string requestId,
         Guid claimerAccountId,
         Guid claimerCharacterId,
         string claimerMapId,
-        DateTime utcNow,
+        float claimerPosX,
+        float claimerPosZ,
+        float maxPickupRange,
+        bool claimerIsAlive,
+        Func<DateTime>? utcClock = null,
         Func<string, Eternal.Shared.ItemDefinition?>? itemResolver = null);
 
     void BackupTo(string destinationPath);

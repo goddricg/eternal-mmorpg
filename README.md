@@ -211,5 +211,17 @@ python -B Tests/phase004.py
 python -B Tests/phase003.py
 ```
 
-- For SAN interactive 2-client manual QA (`.\Tools\Play-Local.ps1 -Players 2`): log in with two mock characters, press **`I`** to inspect the `0/20` inventory grid, kill `TestMonster_001` on `Map_B`, confirm non-owner receives `OWNER_PROTECTED` during `0–30s`, test clicking loot from afar (auto-approach + pickup), confirm stack merging on repeated pickups and real-time ground despawn on both windows, test **`Q/E` 180° orbit** with Inventory open, confirm **`0` item loss** on Player Death + Respawn to `Map_A`, and confirm inventory items persist across logout/relogin and server restart.
+- For SAN interactive 2-client manual QA (`.\Tools\Play-Local.ps1 -Players 2`): log in with two mock characters, press **`I`** to inspect the `0/20` inventory grid, kill `TestMonster_001` on `Map_B`, confirm non-owner receives `"ไม่สามารถเก็บไอเท็มได้"` during `0–30s`, hover/click loot to verify the animated hand cursor and minimal item-name ground labels, confirm stack merging and real-time ground despawn on both windows, test **`Q/E` 180° orbit** with Inventory open, confirm **`0` item loss** on Player Death + Respawn to `Map_A`, and confirm inventory items persist across logout/relogin and server restart.
+
+## Phase 007-QA — Integrated Gameplay Loop Validation & Stabilization
+
+Phase 007-QA verifies the full integrated core loop (`Register → Login → Create → Enter World → Move → Map Transfer → Combat → EXP → Level-up → Loot → Pickup → Inventory → Death → Respawn → Logout → Restart → Relogin`), resolves Mew Code Review Findings **A/B/C** (`TryReplayLootClaim` separation + DB distance/alive enforcement, SQLite `BEGIN IMMEDIATE` clock linearization, atomic `HandleGetInventory` lock chaining + monotonic snapshot revision), and instruments P95/P99 tick & memory telemetry (`Server/ServerMetrics.cs`). See [Phase 007-QA Report](docs/PHASE-007-QA-REPORT.md).
+
+```powershell
+. .\Tools\Enter-Development.ps1
+dotnet run --project Tests/VitalsOrder
+python -B Tests/phase007qa.py
+python -B -u Tests/phase007_soak.py --duration 300 --clients 6
+```
+
 
