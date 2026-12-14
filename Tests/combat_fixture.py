@@ -78,7 +78,15 @@ class CombatClient:
         self.pos = (0.0, 0.0)
         self.hp = 150
         self.max_hp = 150
+        self.sp = 60
+        self.max_sp = 60
+        self.level = 1
+        self.exp = 0
         self.is_dead = False
+        self.remotes = {}
+        self.staged_remotes = {}
+        self.despawn_events = []
+        self.exp_events = []
         self.monsters = {}
         self.loot = {}
         self.in_snap = False
@@ -91,6 +99,7 @@ class CombatClient:
         self.loot_despawn_events = []
         self.inventory_capacity = 20
         self.inventory_rev = 0
+        self.inv_rev_monotonic = True
         self.inventory = {}
         self.inv_snapshot_count = 0
         self.in_inv = False
@@ -138,16 +147,45 @@ class CombatClient:
             self.map_id = p[2]
             self.gen = int(p[3])
             self.pos = (float(p[4]), float(p[5]))
+            self.remotes.clear()
             self.monsters.clear()
             self.loot.clear()
         elif cmd == "STATS":
+            self.level = int(p[3])
             self.hp = int(p[4])
             self.max_hp = int(p[5])
+            self.sp = int(p[6])
+            self.max_sp = int(p[7])
             self.is_dead = self.hp <= 0
+        elif cmd == "EXP":
+            self.level = int(p[2])
+            self.exp = int(p[3])
+            self.exp_events.append({
+                "cid": p[1], "level": int(p[2]), "exp": int(p[3]),
+                "req": int(p[4]), "gain": int(p[5]), "levels": int(p[6])
+            })
         elif cmd == "SNAP_BEGIN":
             self.in_snap = True
+            self.staged_remotes.clear()
             self.staged_monsters.clear()
             self.staged_loot.clear()
+        elif cmd == "SPAWN":
+            eid = int(p[1])
+            if eid != self.entity_id:
+                rem = {"id": eid, "tag": p[2], "map": p[3], "x": float(p[4]), "z": float(p[5])}
+                if self.in_snap:
+                    self.staged_remotes[eid] = rem
+                else:
+                    self.remotes[eid] = rem
+        elif cmd == "UPDATE":
+            eid = int(p[1])
+            if eid in self.remotes:
+                self.remotes[eid].update({"map": p[2], "x": float(p[3]), "z": float(p[4])})
+        elif cmd == "DESPAWN":
+            eid = int(p[1])
+            self.remotes.pop(eid, None)
+            self.staged_remotes.pop(eid, None)
+            self.despawn_events.append({"id": eid, "map": p[2], "reason": p[3], "tick": int(p[4])})
         elif cmd == "MSPAWN":
             m = {
                 "id": int(p[1]), "def": p[2], "map": p[4],
@@ -171,6 +209,8 @@ class CombatClient:
                 self.staged_monsters.pop(mid, None)
         elif cmd == "SNAP_END":
             self.in_snap = False
+            self.remotes = dict(self.staged_remotes)
+            self.staged_remotes.clear()
             self.monsters = dict(self.staged_monsters)
             self.staged_monsters.clear()
             self.loot = dict(self.staged_loot)
@@ -216,12 +256,17 @@ class CombatClient:
             }
         elif cmd == "INVENTORY_END" and self.in_inv:
             self.in_inv = False
+            new_rev = int(p[2])
+            if new_rev < self.inventory_rev:
+                self.inv_rev_monotonic = False
             self.inventory_capacity = self.staged_inv_cap
-            self.inventory_rev = int(p[2])
+            self.inventory_rev = new_rev
             self.inventory = dict(self.staged_inventory)
             self.inv_snapshot_count += 1
         elif cmd == "INVENTORY_DELTA":
             rev = int(p[2])
+            if rev < self.inventory_rev:
+                self.inv_rev_monotonic = False
             slot_idx = int(p[3])
             item_id = p[4]
             qty = int(p[5])
@@ -285,6 +330,8 @@ class CombatClient:
             if int(p[2]) == self.entity_id:
                 self.hp = int(p[7])
                 self.max_hp = int(p[8])
+                self.sp = int(p[9])
+                self.max_sp = int(p[10])
                 self.is_dead = False
 
     def read_until(self, pred, timeout: float = 6.0):
@@ -310,6 +357,28 @@ class CombatClient:
                 lines.append(self.readline(rem))
             except TimeoutError:
                 return lines
+
+    def drain_available(self):
+        lines = []
+        self.sock.setblocking(False)
+        try:
+            while True:
+                if b"\n" in self.buf:
+                    raw, self.buf = self.buf.split(b"\n", 1)
+                    line = raw.decode("ascii")
+                    self._apply(line)
+                    lines.append(line)
+                    continue
+                try:
+                    chunk = self.sock.recv(8192)
+                except (BlockingIOError, InterruptedError):
+                    break
+                if not chunk:
+                    break
+                self.buf.extend(chunk)
+        finally:
+            self.sock.settimeout(5)
+        return lines
 
     def register_and_enter(self, user: str, pwd: str, ch: str):
         self.send(f"REGISTER {user} {pwd}")
