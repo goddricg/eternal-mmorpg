@@ -85,12 +85,18 @@ def main():
                 c.drain_available()
                 assert c.inv_rev_monotonic, f"{c.name} non-monotonic inventory revision"
                 # Keep client test history lists bounded during long soak runs
-                if len(c.damage_events) > 100:
-                    del c.damage_events[:-20]
-                    del c.loot_spawn_events[:-20]
-                    del c.loot_despawn_events[:-20]
-                    del c.despawn_events[:-20]
-                    del c.exp_events[:-20]
+                for attr in (
+                    "damage_events",
+                    "loot_spawn_events",
+                    "loot_despawn_events",
+                    "despawn_events",
+                    "exp_events",
+                    "pickup_ok_events",
+                    "pickup_err_events",
+                ):
+                    lst = getattr(c, attr)
+                    if len(lst) > 100:
+                        del lst[:-20]
                 if c.is_dead:
                     c.send("RESPAWN")
                     c.drain_for(0.05)
@@ -165,10 +171,38 @@ def main():
         "WHERE w.loot_id IS NULL OR w.state != 'CLAIMED'",
         db_path,
     ) == [(0,)]
+    assert sql(
+        "SELECT COUNT(*) FROM ("
+        "  SELECT run_id, entity, generation FROM reward_receipts "
+        "  GROUP BY run_id, entity, generation HAVING COUNT(*) > 1"
+        ")",
+        db_path,
+    ) == [(0,)], "Duplicate reward_receipts per (run_id, entity, generation)"
+    assert sql(
+        "SELECT COUNT(*) FROM ("
+        "  SELECT run_id, outcome_id, character_id FROM reward_shares "
+        "  GROUP BY run_id, outcome_id, character_id HAVING COUNT(*) > 1"
+        ")",
+        db_path,
+    ) == [(0,)], "Duplicate reward_shares per participant"
+    assert sql(
+        "SELECT COUNT(*) FROM ("
+        "  SELECT run_id, entity, generation FROM loot_outcomes "
+        "  GROUP BY run_id, entity, generation HAVING COUNT(*) > 1"
+        ")",
+        db_path,
+    ) == [(0,)], "Duplicate loot_outcomes per (run_id, entity, generation)"
+    assert sql("SELECT COALESCE(MAX(level), 1) FROM character_stats", db_path)[0][0] < 99, (
+        "Unexpected level cap reached during soak"
+    )
 
     final_metrics = parse_metrics([ln for ln in srv_text.splitlines() if "METRICS " in ln][-1])
     mem_start = metric_samples[0].get("mem_mb") if metric_samples else final_metrics.get("mem_mb")
     mem_end = final_metrics.get("mem_mb")
+    mem_peak = max((float(s.get("mem_mb", 0.0)) for s in metric_samples), default=float(mem_end or 0.0))
+    net_q_max = max((int(s.get("max_queue_depth", 0)) for s in metric_samples), default=int(final_metrics.get("max_queue_depth", 0)))
+    reward_q_max = max((int(s.get("reward_queue_max", 0)) for s in metric_samples), default=int(final_metrics.get("reward_queue_max", 0)))
+    inv_q_max = max((int(s.get("inv_queue_max", 0)) for s in metric_samples), default=int(final_metrics.get("inv_queue_max", 0)))
     assert int(final_metrics.get("slow_drops", "1")) == 0, f"Slow drops > 0: {final_metrics}"
     assert int(final_metrics.get("tick_overruns", "1")) == 0, f"Tick budget >50ms overruns: {final_metrics}"
 
@@ -176,12 +210,25 @@ def main():
     total_claims = sql("SELECT COALESCE(SUM(granted_quantity), 0) FROM loot_claims", db_path)[0][0]
     assert total_items == total_claims, f"Inventory total ({total_items}) != Claims total ({total_claims})"
 
+    total_char_exp = sql(
+        "SELECT COALESCE(SUM(50 * level * (level - 1) + exp), 0) FROM character_stats",
+        db_path,
+    )[0][0]
+    total_share_exp = sql("SELECT COALESCE(SUM(amount), 0) FROM reward_shares", db_path)[0][0]
+    total_receipts = sql("SELECT COUNT(*) FROM reward_receipts", db_path)[0][0]
+    assert total_char_exp == total_share_exp, (
+        f"Character cumulative EXP ({total_char_exp}) != Reward shares total ({total_share_exp})"
+    )
+
     print(
         f"PASS SOAK duration={args.duration}s clients={args.clients} ticks={final_metrics.get('ticks')} "
         f"tick_avg={final_metrics.get('tick_avg_ms')}ms p95={final_metrics.get('tick_p95_ms')}ms "
         f"p99={final_metrics.get('tick_p99_ms')}ms max={final_metrics.get('tick_max_ms')}ms "
         f"overruns={final_metrics.get('tick_overruns')} mem_start={mem_start}MB mem_end={mem_end}MB "
+        f"mem_peak={mem_peak:.2f}MB cpu={final_metrics.get('cpu_pct')}% "
+        f"net_q_max={net_q_max} reward_q_max={reward_q_max} inv_q_max={inv_q_max} "
         f"pickups={final_metrics.get('pickups')} inv_items={total_items} claims={total_claims} "
+        f"kills={total_receipts} char_exp={total_char_exp} share_exp={total_share_exp} "
         f"slow_drops={final_metrics.get('slow_drops')}"
     )
 
