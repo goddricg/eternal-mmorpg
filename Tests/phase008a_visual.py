@@ -1,19 +1,20 @@
 """Two connections, Windows player + TCP peer, isolated DB, actual runtime captures."""
-import socket, tempfile, subprocess, time, shutil
+import os, re, socket, tempfile, subprocess, time, shutil
 from pathlib import Path
 from PIL import Image, ImageStat
 import combat_fixture as fx
 
-fx.addr = ("127.0.0.1", 47808)
+review = os.getenv("ETERNAL_MARKET_REVIEW")=="1"
+fx.addr = ("127.0.0.1", 47812 if review else 47808)
 base = Path(tempfile.mkdtemp(dir=fx.root, prefix="visual008-"))
 print(base, flush=True)
 server, log = fx.start_server(base/"qa.db",base/"server.log",["--market-slice"])
-market = fx.root/"Market"
+market = fx.root/("Market-Review" if review else "Market")
 try:
     with socket.create_connection(fx.addr,timeout=5) as s:
         s.sendall(b"HELLO 1\nSYNC 1\nMOVE Redweir_MarketSlice 0 2 -2\n")
         start=time.time()
-        with subprocess.Popen([market/"EternalMarket.exe","--port","47808","--market-qa",
+        with subprocess.Popen([market/"EternalMarket.exe","--port",str(fx.addr[1]),"--market-qa",
                                "-screen-width","1920","-screen-height","1080","-screen-fullscreen","0",
                                "-logFile",base/"player.log"]) as player:
             while player.poll() is None:
@@ -29,7 +30,13 @@ try:
 finally:
     fx.stop_server(server,log)
 evidence=(base/"player.log").read_text(encoding="utf-8",errors="replace")
-assert "MARKET_ACTORS 2" in evidence
+assert "MARKET_ACTORS 2" in evidence and "MARKET_ORBIT PASS" in evidence
+motion=re.findall(r"MOTION (\w+) frames=(\d+) stops=(\d+) oldStops=(\d+) mae=([.\d]+) oldMae=([.\d]+)",evidence)
+assert len(motion)>=6
+n=sum(int(m[1]) for m in motion)
+for col in (4,5):
+    print("Speed MAE",sum(float(m[col])*int(m[1]) for m in motion)/n)
+assert sum(float(m[4])*int(m[1]) for m in motion) < .5*n
 assert not any(e in evidence for e in ["Exception:", "Assertion failed", "Did not arrive","mismatch","Shader error"])
 for name in "arrival center left right front behind diagonal sprite overview river crossing lane west".split():
     path=market/(name+".png")

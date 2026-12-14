@@ -73,8 +73,9 @@ public static class MarketBuild
         AssetDatabase.SaveAssets();
         if(!System.IO.File.Exists(Scene)) EditorSceneManager.SaveScene(scene,Scene);
         else EditorSceneManager.OpenScene(Scene);
+        var folder=Environment.GetEnvironmentVariable("ETERNAL_MARKET_REVIEW")=="1"?"Market-Review":"Market";
         var report=BuildPipeline.BuildPlayer(new BuildPlayerOptions{
-            scenes=new[]{Scene},locationPathName="../Builds/Market/EternalMarket.exe",
+            scenes=new[]{Scene},locationPathName="../Builds/"+folder+"/EternalMarket.exe",
             target=BuildTarget.StandaloneWindows64,options=BuildOptions.Development});
         Debug.Log($"MARKET_BUILD {report.summary.result} errors={report.summary.totalErrors} warnings={report.summary.totalWarnings}");
         if(report.summary.result!=BuildResult.Succeeded)throw new Exception("Build failed");

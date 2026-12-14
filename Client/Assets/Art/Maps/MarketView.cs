@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using Unity.Profiling;
@@ -29,7 +30,21 @@ public sealed class MarketView : MonoBehaviour
     Light sun;
     LocalConnection link;
     DirectionalSpriteController self;
+    [Range(.05f,.6f)] public float dragDegreesPerPixel=.25f;
     float orbit=-70;
+    bool dragging;
+    Mouse qaMouse;
+
+    void UpdateOrbit(bool pressed,bool held,float dx,bool overMap)
+    {
+        if(!held) dragging=false;
+        else if(pressed) dragging=!overMap;
+        else if(dragging) orbit=Mathf.Clamp(orbit+dx*dragDegreesPerPixel,-90,90);
+    }
+    void OnApplicationFocus(bool focused)
+    {
+        if(!focused) dragging=false;
+    }
     Texture2D mini;
     readonly MarketGrid grid=Map.All[MarketGrid.Name].Grid;
     public void AddFade(GameObject go,float[] bounds,float height)
@@ -38,6 +53,14 @@ public sealed class MarketView : MonoBehaviour
         box.center=new Vector3((bounds[0]+bounds[2])/2,height*.5f,(bounds[1]+bounds[3])/2);
         box.size=new Vector3(bounds[2]-bounds[0],height,bounds[3]-bounds[1]);
         walls.Add(new BuildingOcclusionFade(box,go.GetComponent<Renderer>()));
+    }
+
+    public void AddCrownFade(GameObject go,float x,float z)
+    {
+        var sphere=go.AddComponent<SphereCollider>();
+        sphere.center=new Vector3(x,3.48f,z);
+        sphere.radius=1.86f;
+        walls.Add(new BuildingOcclusionFade(sphere,go.GetComponent<Renderer>()));
     }
 
     void Start()
@@ -123,22 +146,23 @@ public sealed class MarketView : MonoBehaviour
                         actors.Add(s.EntityId,a);
                         Debug.Log("MARKET_ACTORS "+actors.Count);
                     }
-                    a.Receive(p);
+                    a.Receive(s);
                     if(e.Kind==NetworkEventKind.Self)self=a;
                     break;
             }
         }
-        var kb=Keyboard.current;
-        if(kb!=null) orbit=Mathf.Clamp(orbit+((kb.eKey.isPressed?1:0)-(kb.qKey.isPressed?1:0))*95*Time.deltaTime,-90,90);
-        var m=Mouse.current;
-        if(self && m!=null && m.leftButton.wasPressedThisFrame)
-        {
-            var click=m.position.ReadValue();
-            if(!Panel.Contains(new Vector2(click.x,Screen.height-click.y))) link.Walk(grid.id,0,Pick(click));
-        }
+        var m=qaMouse??Mouse.current;
+        if(!self || m==null)return;
+        var cursor=m.position.ReadValue();
+        bool overMap=Panel.Contains(new Vector2(cursor.x,Screen.height-cursor.y));
+        UpdateOrbit(m.rightButton.wasPressedThisFrame,m.rightButton.isPressed,m.delta.ReadValue().x,overMap);
+        if(!overMap && !m.rightButton.isPressed && m.leftButton.wasPressedThisFrame)
+            link.Walk(grid.id,0,Pick(cursor));
     }
     void LateUpdate()
     {
+        // Advance first so actor and camera use the same frame's pose.
+        foreach(var actor in actors.Values)actor.Advance(Time.deltaTime);
         var focus=self?self.transform.position:Vector3.zero;
         focus.y=.8f;
         cam.fieldOfView=fov;
@@ -182,14 +206,46 @@ public sealed class MarketView : MonoBehaviour
             Fill(new Rect(x-5,y-5,10,10),dark);
             Fill(new Rect(x-3,y-3,6,6),a==self?Color.yellow:Color.white);
         }
-        var hint=new Rect(18,Screen.height-50,318,32);
+        var hint=new Rect(18,Screen.height-50,372,32);
         Fill(hint,dark);
-        GUI.Label(new Rect(30,hint.y+6,300,24),self?"Riverside Market    |    Click to walk    Q / E orbit":"Connecting to Redweir...");
+        GUI.Label(new Rect(30,hint.y+6,354,24),self?"Riverside Market    |    Left click to walk    Right drag to orbit":"Connecting to Redweir...");
     }
 
     IEnumerator Inspect()
     {
         yield return new WaitUntil(()=>self);
+        yield return null;
+        float original=orbit;
+        UpdateOrbit(true,true,0,true);
+        UpdateOrbit(false,true,900,false);
+        Debug.Assert(orbit==original,"Minimap input mismatch");
+        UpdateOrbit(true,true,0,false);
+        UpdateOrbit(false,true,10000,false);
+        Debug.Assert(orbit==90,"Right clamp mismatch");
+        UpdateOrbit(false,true,-10000,false);
+        UpdateOrbit(false,false,0,false);
+        UpdateOrbit(false,false,900,false);
+        Debug.Assert(orbit==-90,"Release or left clamp mismatch");
+        orbit=original;
+        // Run actual Input System frames against a virtual device, including release.
+        qaMouse=InputSystem.AddDevice<Mouse>();
+        var pointer=new MouseState{position=new Vector2(Screen.width*.5f,Screen.height*.5f)};
+        InputSystem.QueueStateEvent(qaMouse,pointer.WithButton(MouseButton.Right));
+        yield return null;
+        pointer.delta=new Vector2(100,0);
+        InputSystem.QueueStateEvent(qaMouse,pointer.WithButton(MouseButton.Right));
+        yield return null;
+        float dragged=Mathf.Clamp(original+100*dragDegreesPerPixel,-90,90);
+        Debug.Assert(Mathf.Abs(orbit-dragged)<.01f,"Mouse drag mismatch");
+        pointer=pointer.WithButton(MouseButton.Right,false);
+        pointer.delta=Vector2.zero;
+        InputSystem.QueueStateEvent(qaMouse,pointer);
+        yield return null;
+        pointer.delta=new Vector2(-50,0);
+        InputSystem.QueueStateEvent(qaMouse,pointer);
+        yield return null;
+        Debug.Assert(Mathf.Abs(orbit-dragged)<.01f && !dragging,"Mouse release mismatch");
+        Debug.Log("MARKET_ORBIT PASS");
         using var draws=ProfilerRecorder.StartNew(ProfilerCategory.Render,"Draw Calls Count");
         using var batches=ProfilerRecorder.StartNew(ProfilerCategory.Render,"Total Batches Count");
         var wait=new WaitForSecondsRealtime(.65f);
@@ -207,9 +263,43 @@ public sealed class MarketView : MonoBehaviour
             var goal=new Vector3(step.x,0,step.z);
             var picked=Pick(cam.WorldToScreenPoint(goal));
             Debug.Assert(Vector3.Distance(goal,picked)<.002f,"Pick mismatch");
-            link.Walk(grid.id,0,picked);
+            // Use the actual mouse handler for the first walk after orbiting.
+            if(step.name=="front")
+            {
+                pointer=new MouseState{position=cam.WorldToScreenPoint(goal)};
+                InputSystem.QueueStateEvent(qaMouse,pointer.WithButton(MouseButton.Left));
+                yield return null;
+                InputSystem.QueueStateEvent(qaMouse,pointer.WithButton(MouseButton.Left,false));
+            }
+            else link.Walk(grid.id,0,picked);
             float deadline=Time.realtimeSinceStartup+5;
-            while(Vector3.Distance(self.transform.position,goal)>.05f && Time.realtimeSinceStartup<deadline)yield return null;
+            var from=self.transform.position;
+            var previous=from;
+            var legacy=from;
+            int framesMoving=0, stalls=0, oldStalls=0;
+            float error=0, oldError=0;
+            while(Vector3.Distance(self.transform.position,goal)>.05f && Time.realtimeSinceStartup<deadline)
+            {
+                yield return new WaitForEndOfFrame();
+                var current=self.transform.position;
+                var old=Vector3.MoveTowards(legacy,self.Confirmed,6*Time.deltaTime);
+                if(Vector3.Distance(from,current)>.5f && Vector3.Distance(goal,current)>.5f && Time.deltaTime>0)
+                {
+                    float speed=Vector3.Distance(current,previous)/Time.deltaTime;
+                    float oldSpeed=Vector3.Distance(old,legacy)/Time.deltaTime;
+                    if(speed<.1f)stalls++;
+                    if(oldSpeed<.1f)oldStalls++;
+                    error+=Mathf.Abs(speed-Protocol.MoveSpeed);
+                    oldError+=Mathf.Abs(oldSpeed-Protocol.MoveSpeed);
+                    framesMoving++;
+                    var screen=cam.WorldToViewportPoint(current+Vector3.up*.8f);
+                    Debug.Assert(Mathf.Abs(screen.x-.5f)<.001f && Mathf.Abs(screen.y-.5f)<.001f,"Follow mismatch");
+                }
+                previous=current;
+                legacy=old;
+            }
+            if(framesMoving>0)
+                Debug.Log($"MOTION {step.name} frames={framesMoving} stops={stalls} oldStops={oldStalls} mae={error/framesMoving:F4} oldMae={oldError/framesMoving:F4}");
             yield return wait;
             Debug.Assert(Vector3.Distance(self.transform.position,goal)<.05f,"Did not arrive");
             float start=Time.realtimeSinceStartup;
@@ -229,6 +319,8 @@ public sealed class MarketView : MonoBehaviour
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(Application.dataPath,"..",step.name+".png"));
             yield return wait;
         }
+        InputSystem.RemoveDevice(qaMouse);
+        qaMouse=null;
         Application.Quit();
     }
 }

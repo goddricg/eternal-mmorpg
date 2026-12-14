@@ -1,13 +1,15 @@
 using UnityEngine;
+using Eternal.Shared;
 
 public sealed class DirectionalSpriteController : MonoBehaviour
 {
     SpriteRenderer body;
     Sprite[] frames;
-    Vector3 facing=Vector3.back, target;
+    Vector3 facing=Vector3.back, target, confirmed;
+    public Vector3 Confirmed => confirmed;
     public void Init(MarketView view,Vector3 pos)
     {
-        transform.position=target=pos;
+        transform.position=target=confirmed=pos;
         frames=view.frames;
         body=new GameObject("Base").AddComponent<SpriteRenderer>();
         body.transform.SetParent(transform,false);
@@ -23,10 +25,27 @@ public sealed class DirectionalSpriteController : MonoBehaviour
         props.SetFloat("_ContactShadow",1);
         ground.GetComponent<Renderer>().SetPropertyBlock(props);
     }
-    public void Receive(Vector3 p)
+    public void Receive(EntitySnapshot snapshot)
     {
-        if((p-target).sqrMagnitude>.00001f) facing=(p-target).normalized;
-        target=p;
+        var p=new Vector3(snapshot.X,0,snapshot.Z);
+        var goal=new Vector3(snapshot.TargetX,0,snapshot.TargetZ);
+        // Only follow a segment already accepted by the server. Bound the
+        // visual lead to two ticks if the connection stalls.
+        if(snapshot.Moving && (goal-p).sqrMagnitude>.00001f)
+        {
+            facing=(goal-p).normalized;
+            target=Vector3.MoveTowards(p,goal,2f*Protocol.MoveSpeed/Protocol.TickRateHz);
+        }
+        else
+        {
+            if((p-confirmed).sqrMagnitude>.00001f) facing=(p-confirmed).normalized;
+            target=p;
+        }
+        confirmed=p;
+    }
+    public void Advance(float dt)
+    {
+        transform.position=Vector3.MoveTowards(transform.position,target,dt*Protocol.MoveSpeed);
     }
     public static int Sector(Vector3 dir,Vector3 forward,Vector3 right)
     {
@@ -51,7 +70,6 @@ public sealed class DirectionalSpriteController : MonoBehaviour
     }
     public void Face(Camera cam,float scale)
     {
-        transform.position=Vector3.MoveTowards(transform.position,target,Time.deltaTime*6);
         var t=cam.transform;
         int s=Sector(facing,t.forward,t.right);
         body.sprite=frames[s<=4?s:8-s];

@@ -1,10 +1,11 @@
-param([ValidateRange(1,2)][int]$Players=1)
+param([ValidateRange(1,2)][int]$Players=1, [switch]$Review)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $server=Join-Path $root 'Builds\Server\EternalServer.exe'
 $client=Join-Path $root 'Builds\Market\EternalMarket.exe'
+if ($Review) { $client=Join-Path $root 'Builds\Market-Review\EternalMarket.exe' }
 if (!(Test-Path $server) -or !(Test-Path $client)) { throw 'Build the server and Market preview first.' }
-$port=47808
+$port=if ($Review) {47812} else {47808}
 if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Port $port already in use." }
 $folder=Join-Path $root ('Builds\market-manual-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $folder | Out-Null

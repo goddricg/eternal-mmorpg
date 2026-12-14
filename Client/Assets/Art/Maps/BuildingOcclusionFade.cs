@@ -17,8 +17,14 @@ public sealed class BuildingOcclusionFade
         var v=focus-eye;
         var bounds=box.bounds;
         bounds.Expand(.24f);
-        if(bounds.IntersectRay(new Ray(eye,v),out float distance) && distance<v.magnitude)
-            hold=Time.unscaledTime+.12f;
+        bool blocked;
+        if(box is SphereCollider crown)
+        {
+            var nearest=eye+v*Mathf.Clamp01(Vector3.Dot(bounds.center-eye,v)/v.sqrMagnitude);
+            blocked=(bounds.center-nearest).sqrMagnitude<crown.radius*crown.radius;
+        }
+        else blocked=bounds.IntersectRay(new Ray(eye,v),out float distance) && distance<v.magnitude;
+        if(blocked)hold=Time.unscaledTime+.12f;
         float target=Time.unscaledTime<hold?fade:1;
         if(target==coverage)return;
         coverage=Mathf.MoveTowards(coverage,target,Time.unscaledDeltaTime*3.4f);
