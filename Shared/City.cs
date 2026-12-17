@@ -6,7 +6,7 @@ namespace Eternal.Shared {
 public sealed class City {
  public const string Name="Redweir_City";
  public const string ModeFlag="--redweir-gameplay";
- public const string ApprovedHash="a3a93cb3884966155cd544926101ca733307be5b9bd2898939cd4bab562d3fd6";
+ public const string ApprovedHash="e90289c67b67e9ba0f7da5eabb6a277483f30850edc7cb601cae33bd13b0ab81";
  public static readonly City Active=LoadApproved();
  // The shipped city always joins with normal authentication; legacy regression
  // flags remain available to the original, non-city command line.
@@ -77,19 +77,43 @@ public sealed class City {
   return u+v<=1?heights[a]*(1-u-v)+heights[a+1]*u+heights[b]*v:
      heights[b+1]*(u+v-1)+heights[a+1]*(1-v)+heights[b]*(1-u);
  }
- static double Side(Vector2 a,Vector2 b,Vector2 p)=>(double)(b.X-a.X)*(p.Y-a.Y)-(double)(b.Y-a.Y)*(p.X-a.X);
- public bool Clear(Vector2 a,Vector2 b){
-   bool inside=false;
-   float xmin=Math.Min(a.X,b.X),xmax=Math.Max(a.X,b.X),ymin=Math.Min(a.Y,b.Y),ymax=Math.Max(a.Y,b.Y);
-   foreach(var loop in valid)for(int i=1;i<loop.Length;i++){
-    var p=loop[i-1];var q=loop[i];
-    if((p.Y>a.Y)!=(q.Y>a.Y) && (Side(p,q,a)>0)==(q.Y>p.Y))inside=!inside;
-    if((p.X<xmin&&q.X<xmin)||(p.X>xmax&&q.X>xmax)||(p.Y<ymin&&q.Y<ymin)||(p.Y>ymax&&q.Y>ymax))continue;
-    if(Side(a,b,p)*Side(a,b,q)<=0 && Side(p,q,a)*Side(p,q,b)<=0)return false;
+ // The baked mask includes clearance for the feet, bridge rails and solid footprints.
+ public bool Walkable(int i,int j) =>
+    (uint)i < (uint)nx && (uint)j < (uint)nz && (bits[j*nx+i]&64)!=0;
+
+ public bool Contains(Vector2 p) =>
+    p.X>=x && p.Y>=z && p.X<x+nx*s && p.Y<z+nz*s &&
+    Walkable((int)((p.X-x)/s),(int)((p.Y-z)/s));
+
+ // Visit every crossed cell. A diagonal must clear both sides of a corner.
+ bool Trace(Vector2 a,Vector2 b){
+   if(!Contains(a)||!Contains(b))return false;
+   double u=((double)a.X-x)/s,v=((double)a.Y-z)/s;
+   int i=(int)u,j=(int)v,endI=(int)(((double)b.X-x)/s),endJ=(int)(((double)b.Y-z)/s);
+   int di=Math.Sign(endI-i),dj=Math.Sign(endJ-j);
+   double dx=Math.Abs((double)b.X-a.X)/s,dz=Math.Abs((double)b.Y-a.Y)/s;
+   double toX=di>0 ? i+1-u : u-i, toZ=dj>0 ? j+1-v : v-j;
+   while(i!=endI || j!=endJ){
+     double tx=i==endI ? double.PositiveInfinity : toX*dz;
+     double tz=j==endJ ? double.PositiveInfinity : toZ*dx;
+     if(tx==tz && (!Walkable(i+di,j)||!Walkable(i,j+dj)))return false;
+     if(tx<=tz){ i+=di; toX++; }
+     if(tz<=tx){ j+=dj; toZ++; }
+     if(!Walkable(i,j))return false;
    }
-   if(!inside)return false;
-   int n=(int)Math.Ceiling(Vector2.Distance(a,b)/(s*.5f));float prev=Y(a);
-   for(int i=1;i<=n;i++){float h=Y(Vector2.Lerp(a,b,(float)i/n));if(Math.Abs(h-prev)>.5f*Vector2.Distance(a,b)/n+.00002f)return false;prev=h;}
+   return true;
+ }
+ public bool Clear(Vector2 a,Vector2 b){
+   if(!Trace(a,b))return false;
+   if(a==b)return true;
+   float distance=Vector2.Distance(a,b);
+   int n=(int)Math.Ceiling(distance/(s*.5f));
+   float prev=Y(a);
+   for(int i=1;i<=n;i++){
+     float height=Y(a+(b-a)*((float)i/n));
+     if(Math.Abs(height-prev)>.5f*distance/n+.00002f)return false;
+     prev=height;
+   }
    return true;
  }
  public bool Reach(Vector2 p){

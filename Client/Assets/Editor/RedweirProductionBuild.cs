@@ -11,12 +11,14 @@ using UnityEngine.Rendering.Universal;
 public static class RedweirProductionBuild
 {
     private const string Scene = "Assets/Scenes/ECRV39LateralDryTie/Redweir_FullCity_Sandbox_R2.unity";
-    private const string SceneHash = "d6d8149ccfff21aee924081bb48b812c365f3c71a62a7b343951144a6e40b87d";
+    private const string SceneHash = "de5093cd8a47f0fe506efea5e2af8bf60b1e5c9b1876aa30e8ae9a67857d71ab";
     private static string Digest(string file)
     {
-        using var s=File.OpenRead(file);
+        byte[] data = file.EndsWith(".unity", StringComparison.Ordinal)
+            ? System.Text.Encoding.UTF8.GetBytes(File.ReadAllText(file).Replace("\r\n", "\n"))
+            : File.ReadAllBytes(file);
         using var h=SHA256.Create();
-        return BitConverter.ToString(h.ComputeHash(s)).Replace("-","").ToLowerInvariant();
+        return BitConverter.ToString(h.ComputeHash(data)).Replace("-","").ToLowerInvariant();
     }
     private static void Check(bool ok, string message)
     {

@@ -17,7 +17,7 @@ internal sealed class RedweirGameplayPresentation : IDisposable
     private readonly RedweirCityArt art;
     private readonly City surface;
     private readonly GameObject floor;
-    private readonly Mesh mesh;
+    private readonly Mesh mesh, pickMesh;
     private readonly MeshCollider collider;
     private readonly Material ground;
     private readonly Texture2D minimap;
@@ -77,38 +77,43 @@ internal sealed class RedweirGameplayPresentation : IDisposable
         {
             byte flags = surface.bits[n];
             pixels[n] = (flags & 64) != 0 ? walk : other;
-            if ((flags & 32) != 0) surfaceCells++;
+            if ((flags & 64) != 0) surfaceCells++;
         }
         minimap.SetPixels32(pixels);
         minimap.Apply();
-        var vertices = new Vector3[checked(surfaceCells * 4)];
-        var triangles = new int[checked(surfaceCells * 6)];
-        int v=0, at=0;
-        int stride=surface.nx+1;
-        for (int j=0;j<surface.nz;j++)
-        for (int i=0;i<surface.nx;i++)
+        int stride = surface.nx + 1;
+        var vertices = new Vector3[surface.heights.Length];
+        for (int n = 0; n < vertices.Length; n++)
+            vertices[n] = new Vector3(surface.x + n % stride * surface.s, surface.heights[n],
+                surface.z + n / stride * surface.s);
+
+        // Keep road rendering separate from the larger invisible pick surface.
+        Mesh SurfaceMesh(int flag, string name)
         {
-            if ((surface.bits[i+j*surface.nx]&32)==0) continue;
-            int a=v;
-            for (int t=0;t<4;t++)
+            int count = 0;
+            foreach (byte flags in surface.bits) if ((flags & flag) != 0) count++;
+            var indices = new int[checked(count * 6)];
+            int at = 0;
+            for (int j = 0; j < surface.nz; j++)
+            for (int i = 0; i < surface.nx; i++)
             {
-                int u=i+t%2, yy=j+t/2;
-                vertices[v++]=new Vector3(surface.x+u*surface.s,surface.heights[u+yy*stride],surface.z+yy*surface.s);
+                if ((surface.bits[i + j * surface.nx] & flag) == 0) continue;
+                int a = i + j * stride;
+                indices[at++] = a; indices[at++] = a + stride; indices[at++] = a + 1;
+                indices[at++] = a + 1; indices[at++] = a + stride; indices[at++] = a + stride + 1;
             }
-            triangles[at++]=a;triangles[at++]=a+2;triangles[at++]=a+1;
-            triangles[at++]=a+1;triangles[at++]=a+2;triangles[at++]=a+3;
+            return new Mesh { name = name, indexFormat = IndexFormat.UInt32, vertices = vertices, triangles = indices };
         }
-        if (v==0||v!=vertices.Length||at!=triangles.Length) throw new InvalidOperationException("Redweir mesh index mismatch");
-        mesh = new Mesh { name = "RE003 gameplay shared triangles", indexFormat = IndexFormat.UInt32 };
-        mesh.vertices = vertices;
-        mesh.triangles = triangles;
+        mesh = SurfaceMesh(32, "RE003 roads");
+        pickMesh = SurfaceMesh(64, "RE003 supported ground");
         mesh.RecalculateNormals();
         floor = new GameObject("RE shared triangles");
         floor.layer = SurfaceLayer;
+        collider = floor.AddComponent<MeshCollider>();
+        collider.cookingOptions &= ~MeshColliderCookingOptions.UseFastMidphase;
+        collider.sharedMesh = pickMesh;
         floor.AddComponent<MeshFilter>().sharedMesh = mesh;
         floor.AddComponent<MeshRenderer>().sharedMaterial = ground;
-        collider = floor.AddComponent<MeshCollider>();
-        collider.sharedMesh = mesh;
         if (art.buildingVisuals)
         {
             foreach (var anchor in art.buildingVisuals.GetComponentsInChildren<BoxCollider>(true))
@@ -161,13 +166,74 @@ internal sealed class RedweirGameplayPresentation : IDisposable
         foreach (var wall in walls) wall.Probe(Camera.transform.position, focus, .30f);
     }
 
+    // Reuse a compact predecessor grid only when a direct click is obstructed.
+    // Waypoints are ordinary MOVE requests. The server checks each leg again.
+    private int[] search, parent;
+    internal bool Route(Vector3 from, Vector3 goal, Queue<Vector3> legs)
+    {
+        legs.Clear();
+        var start = new V2(from.x, from.z);
+        var end = new V2(goal.x, goal.z);
+        if (!surface.Contains(start) || !surface.Contains(end)) return false;
+        if (surface.Clear(start, end)) { legs.Enqueue(goal); return true; }
+
+        int width = surface.nx, count = surface.bits.Length;
+        int Index(V2 p) => (int)((p.X - surface.x) / surface.s) + width * (int)((p.Y - surface.z) / surface.s);
+        V2 Center(int i) => new V2(surface.x + (i % width + .5f) * surface.s,
+                                   surface.z + (i / width + .5f) * surface.s);
+        search ??= new int[count];
+        parent ??= new int[count];
+        Array.Clear(parent, 0, count);
+        int first = Index(start), last = Index(end), tail = 1;
+        search[0] = first;
+        parent[first] = first + 1;
+        for (int head = 0; head < tail && parent[last] == 0; head++)
+        {
+            int at = search[head];
+            void Visit(int next)
+            {
+                if ((uint)next >= (uint)count || parent[next] != 0 || (surface.bits[next] & 64) == 0) return;
+                search[tail++] = next;
+                parent[next] = at + 1;
+            }
+            if (at % width != 0) Visit(at - 1);
+            if (at % width != width - 1) Visit(at + 1);
+            Visit(at - width);
+            Visit(at + width);
+        }
+        if (parent[last] == 0) return false;
+        int n = 0;
+        for (int at = last; at != first; at = parent[at] - 1) search[n++] = at;
+        // Collapse straight runs and cut corners only with clear line of sight.
+        V2 anchor = start;
+        while (n > 0 && !surface.Clear(anchor, end))
+        {
+            int high = n - 1, low = -1;
+            if (!surface.Clear(anchor, Center(search[high]))) { legs.Clear(); return false; }
+            while (high - low > 1)
+            {
+                int mid = (high + low) / 2;
+                if (surface.Clear(anchor, Center(search[mid]))) high = mid;
+                else low = mid;
+            }
+            anchor = Center(search[high]);
+            legs.Enqueue(new Vector3(anchor.X, 0, anchor.Y));
+            n = high;
+        }
+        legs.Enqueue(goal);
+        return true;
+    }
+
     internal bool TryPick(Vector2 screen, out Vector3 target)
     {
         target = default;
         if (!visible || Overview || !collider.Raycast(Camera.ScreenPointToRay(screen), out var hit, FarClip))
             return false;
         target = hit.point;
-        return true;
+        // Match the four-decimal wire format at tile boundaries.
+        target.x = Mathf.Round(target.x * 10000f) / 10000f;
+        target.z = Mathf.Round(target.z * 10000f) / 10000f;
+        return surface.Contains(new V2(target.x, target.z));
     }
 
     internal static bool TryProject(City grid, Vector3 point, out Vector3 projected)
@@ -178,7 +244,7 @@ internal sealed class RedweirGameplayPresentation : IDisposable
             return false;
         float u = (point.x - grid.x) / grid.s, v = (point.z - grid.z) / grid.s;
         if (u < 0 || v < 0 || u >= grid.nx || v >= grid.nz) return false;
-        if ((grid.bits[(int)u + (int)v * grid.nx] & 32) == 0) return false;
+        if (!grid.Walkable((int)u, (int)v)) return false;
         projected.y = grid.Y(new V2(point.x, point.z));
         return !float.IsNaN(projected.y) && !float.IsInfinity(projected.y);
     }
@@ -211,6 +277,7 @@ internal sealed class RedweirGameplayPresentation : IDisposable
     {
         UnityEngine.Object.Destroy(floor);
         UnityEngine.Object.Destroy(mesh);
+        UnityEngine.Object.Destroy(pickMesh);
         UnityEngine.Object.Destroy(ground);
         UnityEngine.Object.Destroy(minimap);
     }

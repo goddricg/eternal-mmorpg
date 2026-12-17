@@ -23,6 +23,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     private LocalConnection link;
     private Camera view;
     private RedweirGameplayPresentation redweir;
+    private readonly Queue<Vector3> cityLegs = new();
+    private Vector3 cityWaypoint;
     private bool cityPoseValid = true;
     private bool CityMode => redweir != null && map?.Network != null && redweir.IsSurface(map.Network);
     private SpriteRenderer player;
@@ -356,6 +358,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
         map = next;
         generation = seq;
+        cityLegs.Clear();
         localServerPos = arrival;
         localServerTarget = arrival;
         localMoving = false;
@@ -494,6 +497,14 @@ public sealed class PrototypeWorld : MonoBehaviour
                     screenState = ClientScreenState.InWorld;
                     uiFeedback = string.Empty;
                     Debug.Log($"AUTH_CLIENT WORLD_ENTERED entity={localEntityId} char={localCharacterId} name={localTag} map={evt.WorldEntry.MapId} x={evt.WorldEntry.X:F4} z={evt.WorldEntry.Z:F4}");
+                    break;
+
+                case NetworkEventKind.MoveRejected:
+                    if (CityMode)
+                    {
+                        cityLegs.Clear();
+                        marker.gameObject.SetActive(false);
+                    }
                     break;
 
                 case NetworkEventKind.WorldLeft:
@@ -691,6 +702,10 @@ public sealed class PrototypeWorld : MonoBehaviour
         localServerTarget = target;
         localMoving = state.Moving;
         localLastUpdateTime = Time.unscaledTime;
+
+        if (CityMode && !localMoving && cityLegs.Count > 0 &&
+            (point - cityWaypoint).sqrMagnitude < .000001f)
+            SendCityLeg();
 
         var markerFlat = marker.position;
         if (CityMode) markerFlat.y = 0f;
@@ -1373,6 +1388,13 @@ public sealed class PrototypeWorld : MonoBehaviour
             localMoving && !localDead, Time.timeAsDouble);
     }
 
+    private void SendCityLeg()
+    {
+        cityWaypoint = cityLegs.Dequeue();
+        cityWaypoint.y = 0;
+        link.Walk(map.Id, generation, cityWaypoint);
+    }
+
     private bool SelectGround(Vector2 screen)
     {
         Vector3 target;
@@ -1386,7 +1408,12 @@ public sealed class PrototypeWorld : MonoBehaviour
                 hit.normal.y < .9f) return false;
             target = hit.point;
         }
-        link.Walk(map.Id, generation, target);
+        if (CityMode)
+        {
+            if (!redweir.Route(localServerPos, target, cityLegs)) return false;
+            SendCityLeg();
+        }
+        else link.Walk(map.Id, generation, target);
         marker.position = target;
         marker.gameObject.SetActive(true);
         return true;

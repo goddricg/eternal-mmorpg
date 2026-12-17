@@ -14,8 +14,11 @@ The Unity 6000.7.0f1 batch build method is RedweirProductionBuild.Windows,
 output Builds/Redweir-Client/Eternal.exe.
 FoundationBuild.Windows and EditorBuildSettings are unchanged.
 The pinned profile is Shared/Data/Maps/Redweir_C4b.re003, SHA-256
-a3a93cb3884966155cd544926101ca733307be5b9bd2898939cd4bab562d3fd6.
-The production scene source SHA-256 is d6d8149ccfff21aee924081bb48b812c365f3c71a62a7b343951144a6e40b87d.
+e90289c67b67e9ba0f7da5eabb6a277483f30850edc7cb601cae33bd13b0ab81.
+The LF-normalized scene SHA-256 is de5093cd8a47f0fe506efea5e2af8bf60b1e5c9b1876aa30e8ae9a67857d71ab.
+These pins apply to SAN-RW-WALKABILITY-HOTFIX-001 on Main. Use the matching
+client and server together. The local test package uses its own database.
+See [walkability verification](SAN-RW-WALKABILITY-HOTFIX-001.md) for scope.
 The single removed serialized component was the inactive-in-gameplay SurveyLab
 harness; no authored transforms, terrain, material or lightmap changes were made.
 

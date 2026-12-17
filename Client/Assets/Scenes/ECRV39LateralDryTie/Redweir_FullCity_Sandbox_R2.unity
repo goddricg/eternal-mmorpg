@@ -25646,7 +25646,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f616567d99843684cac8ae3ab6963f7a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RedweirCityArt
-  pinnedProfile: a3a93cb3884966155cd544926101ca733307be5b9bd2898939cd4bab562d3fd6
+  pinnedProfile: e90289c67b67e9ba0f7da5eabb6a277483f30850edc7cb601cae33bd13b0ab81
   roadCount: 27
   instanceCount: 41
   districtCount: 6
