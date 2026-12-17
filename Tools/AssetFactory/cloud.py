@@ -103,7 +103,7 @@ class Studio:
         asset = info['export']
         require((asset['export_id'], asset['source_model_id'], asset['task_id'], asset['format']) ==
                 (export, model, task, 'glb'), 'Mismatched export')
-        return self.transfer(asset['download_url'])
+        return self.transfer(asset['download_url'], headers={"User-Agent":"EternalAssetFactory/1.2","Accept":"*/*"})
 
 
 def verify(data):
@@ -115,7 +115,11 @@ def verify(data):
     n, tag = struct.unpack_from('<I4s', data, 20 + size)
     require(tag == b'BIN\x00' and n + size + 28 == length and n > 0
             and doc.get('meshes') and doc.get('asset', {}).get('version') == '2.0'
-            and len(doc['buffers']) == 1 and 0 < doc['buffers'][0]['byteLength'] <= n
+            and (len(doc['buffers']) == 1 or
+                 (len(doc['buffers']) == 2 and 'EXT_meshopt_compression' in doc.get('extensionsRequired', [])
+                  and doc['buffers'][1].get('extensions',{}).get('EXT_meshopt_compression',{}).get('fallback') is True
+                  and 0 < doc['buffers'][1]['byteLength'] <= LIMIT))
+            and 0 < doc['buffers'][0]['byteLength'] <= n
             and all('uri' not in row for row in doc['buffers'] + doc.get('images', [])),
             'Expected embedded model')
     return hashlib.sha256(data).hexdigest()

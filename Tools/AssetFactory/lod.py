@@ -6,6 +6,7 @@ from mathutils import Matrix, Vector
 if not bpy.app.background:
     raise RuntimeError('Offline conversion only')
 folder, height, *files = sys.argv[sys.argv.index('--')+1:]
+limit=int(files.pop()) if len(files)==2 else None
 assert len(files)==1 and float(height)>0
 root=Path(folder).resolve()
 ratios=json.loads(Path(__file__).with_name('budgets.json').read_text())['lod']
@@ -16,14 +17,15 @@ for i,file in enumerate(files*3):
     meshes=[o for o in bpy.context.scene.objects if o.type=='MESH']
     assert len(meshes)==1 and meshes[0].data.uv_layers.active
     o=meshes[0]
-    if i:
+    fraction=min(1.0,limit*.995/len(o.data.polygons)) if limit else 1.0
+    if i or fraction<1:
         bpy.context.view_layer.objects.active=o
         dec=o.modifiers.new("LOD","DECIMATE")
-        dec.ratio=ratios[i]
+        dec.ratio=ratios[i]*fraction
         dec.use_collapse_triangulate=True
         bpy.ops.object.modifier_apply(modifier=dec.name)
     m=o.data
-    if i:
+    if i or fraction<1:
         bm=bmesh.new()
         bm.from_mesh(m)
         bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
