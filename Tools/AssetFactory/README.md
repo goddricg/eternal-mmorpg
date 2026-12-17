@@ -46,7 +46,7 @@ dotnet run -c Release --project Tests/RedweirWalkability -- --redweir-gameplay
 
 ## v1.1 verification and recovery
 
-Keep the single live registry, sources, survey and Masters under D:/EternalAssetFactory/Redweir. Recovery/*.sqlite.bak files are offline snapshots only. migrate.py is a one-time move from v1.0 with writers stopped. Never rerun it to recover missing state. Reconcile with Studio before unlocking dispatch.
+Keep the single live registry, sources, survey-heron and Masters under D:/EternalAssetFactory/Redweir. Recovery/*.sqlite.bak files are offline snapshots only. migrate.py is a one-time move from v1.0 with writers stopped. Never rerun it to recover missing state. Reconcile with Studio before unlocking dispatch.
 
 From Main run python -B Tools/AssetFactory/cloud_test.py and python -B Tools/AssetFactory/test_placement.py (NumPy). The schema test needs a current authenticated tool inventory in Builds/AssetFactory/tripo-tools.json without credentials. Run survey.csx through Unity MCP only on a clean pinned city. Review the new-survey output against the scene, profile and anchors before replacing the persistent snapshot and updating DIGESTS. Keep UNKNOWN locks closed.
 
@@ -59,3 +59,7 @@ No redistribution permission established. Obtain Tripo3d_Unity_Bridge-latest.zip
     // Local safety: never automatically delete project assets or unrelated cache folders.
 
 Verify there is no other automatic invocation. Copy the patched directory containing package.json to Client/Packages/com.tripo3d.unitybridge if absent. Reopen Main with 6000.7.0f1. Verify the embedded package, bundled websocket-sharp, built-in jsonserialize 1.0.0, lockfile diff and Editor Console. Do not stage the local package or lockfile with Factory.
+
+## Heron pilot
+
+The approved private Studio job used PBR. Reconcile the existing Studio ID before recovery. Never generate this design again by default. Archive under Masters/HeronFountain. Use reduce.mjs at 39500, lod.py at 5.2 metres and extract.py on the reduced GLB with a staging folder and a fresh runtime directory. heron.csx is the one-time RW-UNI-01-001 central artwork replacement. Preserve the basin, water, trigger and existing lock. The current placement survey is survey-heron.

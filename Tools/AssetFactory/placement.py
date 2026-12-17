@@ -5,11 +5,11 @@ import numpy as np
 
 HASH='e90289c67b67e9ba0f7da5eabb6a277483f30850edc7cb601cae33bd13b0ab81'
 SCENE='Assets/Scenes/ECRV39LateralDryTie/Redweir_FullCity_Sandbox_R2.unity'
-PIN='de5093cd8a47f0fe506efea5e2af8bf60b1e5c9b1876aa30e8ae9a67857d71ab'
-SURVEY=Path('D:/EternalAssetFactory/Redweir/survey')
-DIGESTS={'world.bin':'cd22e29954eb677b245b9dc5372a5352e6ecd5d2ca9633ee6d036d5789638c1e',
-         'world.tsv':'24643e37fa0bd88ccb4a5b738a22964684d42e71b6a6047e9587831a2497ce55',
-         'anchors.tsv':'4eed9608f6bdc2980242f38069fa1f2d3b7bd33a4ca31afaced1690996a8ebc4'}
+PIN='e16c28f08569dd911742b16983474ab445b57e2c853d8222bb04621a01f91d42'
+SURVEY=Path('D:/EternalAssetFactory/Redweir/survey-heron')
+DIGESTS={'world.bin':'fc1af1906a15de2d3bac728d9f894bc1174f3f9553c0bd73089fab382453f3be',
+         'world.tsv':'062b5771a4dd48cc211fc201203950d8b9c9870ae1cdaefe0a776849d6297e1b',
+         'anchors.tsv':'94c239934e6ffe8e8edd40b9a9b3bb401bf39a719b3008bb52efa6be4483dd9d'}
 PROFILE=Path('Shared/Data/Maps/Redweir_C4b.re003')
 
 

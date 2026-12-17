@@ -11,7 +11,7 @@ using UnityEngine.Rendering.Universal;
 public static class RedweirProductionBuild
 {
     private const string Scene = "Assets/Scenes/ECRV39LateralDryTie/Redweir_FullCity_Sandbox_R2.unity";
-    private const string SceneHash = "de5093cd8a47f0fe506efea5e2af8bf60b1e5c9b1876aa30e8ae9a67857d71ab";
+    private const string SceneHash = "e16c28f08569dd911742b16983474ab445b57e2c853d8222bb04621a01f91d42";
     private static string Digest(string file)
     {
         byte[] data = file.EndsWith(".unity", StringComparison.Ordinal)
