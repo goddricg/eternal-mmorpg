@@ -1,0 +1,35 @@
+{
+  "prefix": "Redweir_",
+  "counts": [
+    18,
+    12,
+    11,
+    15,
+    18,
+    4,
+    7
+  ],
+  "batches": {
+    "04_Landmarks/*.png": 1,
+    "03_Building_Catalogue/*Residential*.png": 2,
+    "03_Building_Catalogue/*.png": 3,
+    "05_Environment_References/*_TREE_*.png": 4,
+    "05_Environment_References/*_BUSH_*.png": 4,
+    "05_Environment_References/*_FLOWER_*.png": 4,
+    "05_Environment_References/*_ROCK_*.png": 4,
+    "05_Environment_References/*_SMITH_*.png": 6,
+    "05_Environment_References/*_SHIP_*.png": 7,
+    "05_Environment_References/*_HARBOR_*.png": 7,
+    "05_Environment_References/*.png": 5
+  },
+  "reuse": {
+    "Blacksmith": "Smithy",
+    "FLOWER_001": "Flowerpot",
+    "LIGHT_001": "Lantern",
+    "SIGN_001": "Sign"
+  },
+  "neverGenerate": [
+    "Redweir_MiraBooth_ReferenceBackup"
+  ],
+  "pilot": "Redweir_UNI-01_HeronFountain"
+}

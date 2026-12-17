@@ -1,0 +1,31 @@
+var s=UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+if(s.path!=""||s.rootCount!=1) return "Expected one bridge import in unsaved scene";
+var o=s.GetRootGameObjects()[0];
+var path=UnityEditor.PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(o);
+var dir=System.IO.Path.GetDirectoryName(path).Replace('\\','/')+"/";
+if(!path.StartsWith("Assets/TripoModels/")||!path.EndsWith(".fbx")||o.GetComponentsInChildren<UnityEngine.Collider>().Length>0) return "Unexpected prefab";
+var prefab=dir+o.name+".prefab";
+if(System.IO.File.Exists(prefab))return "Existing prefab locked";
+UnityEditor.AssetDatabase.Refresh(UnityEditor.ImportAssetOptions.ForceSynchronousImport);
+var shader=UnityEngine.Shader.Find("Universal Render Pipeline/Lit");
+var mat=new UnityEngine.Material(shader);
+string[] keys={"Base","Normal","Metallic"};
+string[] fields={"_BaseMap","_BumpMap","_MetallicGlossMap"};
+for(int i=0;i<3;i++){
+ var file=dir+keys[i]+".png";
+ var imp=(UnityEditor.TextureImporter)UnityEditor.AssetImporter.GetAtPath(file);
+ imp.sRGBTexture=i==0;imp.maxTextureSize=2048;
+ if(i==1)imp.textureType=UnityEditor.TextureImporterType.NormalMap;
+ imp.SaveAndReimport();
+ var tex=UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEngine.Texture2D>(file);
+ if(!tex)throw new System.Exception(file);
+ mat.SetTexture(fields[i],tex);
+}
+mat.EnableKeyword("_NORMALMAP");mat.EnableKeyword("_METALLICSPECGLOSSMAP");mat.SetFloat("_Smoothness",1);
+UnityEditor.AssetDatabase.CreateAsset(mat,dir+"PBR.mat");
+UnityEditor.PrefabUtility.UnpackPrefabInstance(o,UnityEditor.PrefabUnpackMode.Completely,UnityEditor.InteractionMode.AutomatedAction);
+foreach(var r in o.GetComponentsInChildren<UnityEngine.Renderer>())r.sharedMaterial=mat;
+o.transform.position=UnityEngine.Vector3.zero;
+var saved=UnityEditor.PrefabUtility.SaveAsPrefabAsset(o,prefab);
+UnityEditor.AssetDatabase.SaveAssetIfDirty(mat);
+return new {prefab,ok=saved!=null,material=mat.shader.name,dimensions=o.GetComponentInChildren<UnityEngine.Renderer>().bounds.ToString()};
