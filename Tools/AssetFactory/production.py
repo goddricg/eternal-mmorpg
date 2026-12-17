@@ -141,7 +141,7 @@ def status(db,mode,reason=None):
     proc=mode=='running'
     report=dict(total=len(data),reused=1,generated=count+1,optimized=2+sum((RUN/x['id']/'ready.json').exists() for x in data),
         imported=2+sum(x['stage'] in ('IMPORTED','VALIDATED','PLACED') and x['id']!=PILOT for x in data),
-        placed=stages.get('PLACED',0),validated=stages.get('VALIDATED',0),exceptions=errors,
+        placed=stages.get('PLACED',0)+stages.get('VALIDATED',0),validated=stages.get('VALIDATED',0),exceptions=errors,
         stages=stages,booked=spent,reserved=held,estimatedBalance=6540-spent-held,
         pid=os.getpid() if proc else None,activeWorkers=int(proc),heartbeat=time.time(),mode=mode,reason=reason,
         log=str(RUN/'status.json'),modelsPerHour=round(3600*count/elapsed,2),

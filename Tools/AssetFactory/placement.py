@@ -5,11 +5,11 @@ import numpy as np
 
 HASH='e90289c67b67e9ba0f7da5eabb6a277483f30850edc7cb601cae33bd13b0ab81'
 SCENE='Assets/Scenes/ECRV39LateralDryTie/Redweir_FullCity_Sandbox_R2.unity'
-PIN='e16c28f08569dd911742b16983474ab445b57e2c853d8222bb04621a01f91d42'
-SURVEY=Path('D:/EternalAssetFactory/Redweir/survey-heron')
-DIGESTS={'world.bin':'fc1af1906a15de2d3bac728d9f894bc1174f3f9553c0bd73089fab382453f3be',
-         'world.tsv':'062b5771a4dd48cc211fc201203950d8b9c9870ae1cdaefe0a776849d6297e1b',
-         'anchors.tsv':'94c239934e6ffe8e8edd40b9a9b3bb401bf39a719b3008bb52efa6be4483dd9d'}
+PIN='3f165591ff82d2b7952dc97aa3b313206364301cf905a9344fd76c4bc787393e'
+SURVEY=Path('D:/EternalAssetFactory/Redweir/survey-fit12')
+DIGESTS={'world.bin':'4918dbe8aa6d63c5f98bd5cd9ec1f9f4013409226c4e24f38f9eeeb0c8e0629f',
+         'world.tsv':'05367d4c718b2774c2abb03b8183ca7dc6e714bae2fd96b6568997c3b5d8c81d',
+         'anchors.tsv':'e34e59279391728940a9b48e5cf20da754c1d4ac9978d73bde54124214cbfb31'}
 PROFILE=Path('Shared/Data/Maps/Redweir_C4b.re003')
 
 
@@ -96,9 +96,31 @@ class Survey:
         if i<0 or j<0 or k>=nx or l>=nz:raise ValueError('Outside map')
         return np.s_[j:l+1,i:k+1]
 
+    def protected(self):
+        # Keep the whole locked group reserved even when a smaller visual replaces a plinth.
+        root=Path(os.environ['LOCALAPPDATA'])/'MewPlacementPilot'
+        source=(root/'Scene-41.csv').read_bytes()
+        if hashlib.sha256(source).hexdigest()!='749363d76b2c39155bb1e2ffc04e1a5fb72c9c315bccd8814112e2438366de67':
+            raise ValueError('Anchor table drift')
+        with (root/'Placement.csv').open(encoding='utf-8-sig',newline='') as f:
+            locks=[r for r in csv.DictReader(f) if r['Slot']=='ROOT']
+        if len(locks)!=len(self.anchors) or {r['Instance'] for r in locks}!=set(self.anchors):
+            raise ValueError('Invalid placement locks')
+        reserved={r['Instance'] for r in locks if r['SAN_Lock']=='LOCKED' or r['TargetAsset'] or r['LocalPoseOverride']}
+        mask=np.zeros_like(self.walk)
+        for r in csv.DictReader(source.decode('utf-8-sig').splitlines()):
+            if r['Instance'] in reserved:
+                x,z,w,d=(float(r[k]) for k in ('X','Z','BoxX','BoxZ'))
+                i=max(0,math.floor((x-w/2-self.x)/self.s))
+                j=max(0,math.floor((z-d/2-self.z)/self.s))
+                k=max(0,math.floor((x+w/2-self.x)/self.s)+1)
+                l=max(0,math.floor((z+d/2-self.z)/self.s)+1)
+                mask[j:l,i:k]=True
+        return mask
+
     def vacant(self):
         # Exclude projected floor-level boxes. Overhead meshes checked separately at placement.
-        out=self.free.copy()
+        out=self.free & ~self.protected()
         for path,lo,hi in self.solids:
             try:q=self.rect(*((hi+lo)*.5)[[0,2]],*(hi-lo)[[0,2]])
             except ValueError:continue
@@ -111,6 +133,7 @@ class Survey:
         w,h,d=footprint(size,yaw)
         x,y,z=center
         q=self.rect(x,z,w,d)
+        if self.protected()[q].any():raise ValueError("Locked group")
         if not self.free[q].all():raise ValueError('Road, water, walkable or unsupported')
         if np.abs(self.surface[q]-y).max()>.06:raise ValueError('Uneven ground or wrong pivot')
         if self.road[self.rect(x,z,w+.5,d+.5)].any():raise ValueError('Road clearance')
