@@ -14,6 +14,12 @@ using static Eternal.Shared.Protocol;
 
 var endpoint = Endpoint(args);
 bool market = Array.IndexOf(args, "--market-slice") >= 0;
+bool redweir = args.Contains(City.ModeFlag);
+if (redweir && (Array.Exists(args, City.IsIncompatibleLaunchArgument) ||
+    !args.Contains("--db") || !args.Contains("--port") ||
+    !endpoint.Address.Equals(IPAddress.Loopback) || endpoint.Port == 47777 ||
+    City.Active == null))
+    throw new ArgumentException("Redweir requires authenticated local mode, dedicated database, explicit non-default port and pinned profile.");
 if (market && !args.Contains("--db")) throw new ArgumentException("Supply a dedicated --db for the market preview");
 bool allowLegacyUnauth = market || Array.IndexOf(args, "--allow-legacy-unauth") >= 0;
 string dbPath = OptionValue(args, "--db", Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Data", "eternal-dev.db")));
@@ -647,7 +653,7 @@ async Task Serve(TcpClient peer)
                             var chars = store.ListCharactersByAccount(authAccount.AccountId);
                             Send(stream, AccountProtocol.FormatCharListBegin(chars.Count, maxCharacterSlots));
                             foreach (var ch in chars)
-                                Send(stream, AccountProtocol.FormatCharItem(ch.CharacterId, ch.Name, ch.MapId, ch.PosX, ch.PosZ));
+                                Send(stream, AccountProtocol.FormatCharItem(ch.CharacterId, ch.Name, RedweirCitySave.WireName(ch.MapId), ch.PosX, ch.PosZ));
                             Send(stream, AccountProtocol.FormatCharListEnd(chars.Count));
                         }
                         catch (PersistenceException e)
@@ -668,7 +674,7 @@ async Task Serve(TcpClient peer)
                         }
                         try
                         {
-                            var startMap = Map.All["Map_A"];
+                            var startMap = Map.All[redweir ? City.Name : "Map_A"];
                             var created = store.CreateCharacter(
                                 authAccount.AccountId,
                                 parts[1],
@@ -679,7 +685,7 @@ async Task Serve(TcpClient peer)
                                 DateTime.UtcNow);
                             selectedCharacterId = created.CharacterId;
                             Log($"CHAR_CREATED {id:N} account={authAccount.AccountId:N} char={created.CharacterId:N} name={created.Name}");
-                            Send(stream, AccountProtocol.FormatCharCreated(created.CharacterId, created.Name, created.MapId, created.PosX, created.PosZ));
+                            Send(stream, AccountProtocol.FormatCharCreated(created.CharacterId, created.Name, RedweirCitySave.WireName(created.MapId), created.PosX, created.PosZ));
                         }
                         catch (PersistenceException e) when (e.Conflict == PersistenceConflict.DuplicateCharacterName)
                         {
@@ -720,7 +726,7 @@ async Task Serve(TcpClient peer)
                                 continue;
                             }
                             selectedCharacterId = ch.CharacterId;
-                            Send(stream, AccountProtocol.FormatCharSelected(ch.CharacterId, ch.Name, ch.MapId, ch.PosX, ch.PosZ));
+                            Send(stream, AccountProtocol.FormatCharSelected(ch.CharacterId, ch.Name, RedweirCitySave.WireName(ch.MapId), ch.PosX, ch.PosZ));
                         }
                         catch (PersistenceException e)
                         {
@@ -779,6 +785,11 @@ async Task Serve(TcpClient peer)
                             await world.BeginProgressLoad(targetCharId);
                             // Re-read position after the previous character lock was released.
                             ch = store.FindCharacterById(targetCharId) ?? throw new PersistenceException("Missing character");
+                            if (!RedweirCitySave.CanEnter(ch.MapId))
+                            {
+                                Send(stream, AccountProtocol.FormatCharErr(AccountProtocol.ErrStorage));
+                                continue;
+                            }
                             var rawStats = store.FindCharacterStats(ch.CharacterId)
                                            ?? StatsValidator.CreateDefaultRecord(ch.CharacterId, nowUtc);
                             var statsSnapshot = StatsValidator.ValidateAndBuild(rawStats, nowUtc, out var cleanStats, out bool statsSanitized);

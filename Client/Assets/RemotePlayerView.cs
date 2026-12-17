@@ -22,19 +22,22 @@ internal sealed class RemotePlayerView : IDisposable
     public int MaxHp { get; private set; }
     public bool IsDead { get; private set; }
     public Vector3 VisualPosition => renderer != null ? renderer.transform.position : ServerPosition;
+    public bool IsVisualVisible => renderer != null && renderer.enabled;
     public float TotalVisualTravel { get; private set; }
 
     private readonly SpriteRenderer renderer;
     private readonly AdventureActor adventure;
     private readonly Transform shadow;
+    private readonly City citySurface;
     private Vector3 facing = Vector3.back;
     private float lastUpdateTime;
     private float hitFlashTimer;
     private float attackPulseTimer;
     private bool disposed;
 
-    public RemotePlayerView(EntitySnapshot initial, Material shadowMaterial)
+    public RemotePlayerView(EntitySnapshot initial, Material shadowMaterial, City citySurface = null)
     {
+        this.citySurface = citySurface;
         EntityId = initial.EntityId;
         PaletteIndex = Traveler.PaletteForIdentity(initial.Tag, initial.EntityId);
         Tag = initial.Tag;
@@ -57,7 +60,16 @@ internal sealed class RemotePlayerView : IDisposable
         shadowObj.GetComponent<Collider>().enabled = false;
         shadow = shadowObj.transform;
         Traveler.MarkIdentity(shadow, PaletteIndex);
-        shadow.position = ServerPosition;
+        if (RedweirGameplayPresentation.TryProject(citySurface, ServerPosition, out var planted))
+        {
+            renderer.transform.position = planted;
+            shadow.position = planted;
+        }
+        else
+        {
+            renderer.enabled = false;
+            shadow.gameObject.SetActive(false);
+        }
 
         if (ServerMoving)
         {
@@ -130,6 +142,7 @@ internal sealed class RemotePlayerView : IDisposable
         }
 
         Vector3 current = renderer.transform.position;
+        if (citySurface != null) current.y = 0f;
         Vector3 next;
         float error = Vector3.Distance(current, estimated);
         if (error > SnapDistance)
@@ -150,6 +163,20 @@ internal sealed class RemotePlayerView : IDisposable
         hitFlashTimer = Mathf.Max(0f, hitFlashTimer - dt);
         attackPulseTimer = Mathf.Max(0f, attackPulseTimer - dt);
 
+        if (citySurface != null)
+        {
+            if (!RedweirGameplayPresentation.TryProject(citySurface, next, out var planted) &&
+                !RedweirGameplayPresentation.TryProject(citySurface, ServerPosition, out planted))
+            {
+                if (renderer.enabled) Debug.LogWarning("REDWEIR_VISUAL_SURFACE_MISS remote=" + EntityId);
+                renderer.enabled = false;
+                if (shadow != null) shadow.gameObject.SetActive(false);
+                return;
+            }
+            renderer.enabled = true;
+            if (shadow != null) shadow.gameObject.SetActive(true);
+            next = planted;
+        }
         renderer.transform.position = next;
         renderer.transform.localScale = attackPulseTimer > 0f ? Vector3.one * 1.1f : Vector3.one;
         if (shadow != null) shadow.position = next;

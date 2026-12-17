@@ -106,7 +106,16 @@ internal sealed partial class WorldState
 
     public (Map Map, Vector2 Position, bool Sanitized) ValidateRestoreLocation(string mapId, float x, float z)
     {
-        if (Map.All.TryGetValue(mapId, out var map) && map.Grid == null &&
+        if (RedweirCitySave.IsRedweir(mapId) && RedweirCitySave.CanEnter(mapId))
+        {
+            var city = Map.All[City.Name];
+            var at = new Vector2(x, z);
+            if (WorldProtocol.IsFinite(x) && WorldProtocol.IsFinite(z) &&
+                city.SafeSpawn(at) && city.Network.Reach(at))
+                return (city, at, false);
+            return (city, city.Spawn, true);
+        }
+        if (Map.All.TryGetValue(mapId, out var map) && map.Grid == null && map.Network == null &&
             WorldProtocol.IsFinite(x) && WorldProtocol.IsFinite(z))
         {
             var point = new Vector2(x, z);

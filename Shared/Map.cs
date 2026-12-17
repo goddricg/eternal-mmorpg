@@ -22,6 +22,17 @@ namespace Eternal.Shared
             IsSafeZone = isSafeZone;
         }
 
+        public readonly City Network;
+        private Map(City city)
+        {
+            Id=City.Name; Network=city; Spawn=city.spawn;
+            Limits=new Vector2(city.x+city.s*city.nx,city.z+city.s*city.nz);
+            IsSafeZone=true;
+        }
+        static Map()
+        {
+            if(City.Active!=null)((Dictionary<string,Map>)All).Add(City.Name,new Map(City.Active));
+        }
         public readonly MarketGrid Grid;
         private Map(MarketGrid grid)
         {
@@ -32,7 +43,7 @@ namespace Eternal.Shared
             IsSafeZone = grid.safe;
         }
 
-        public bool Clear(Vector2 a, Vector2 b) => Grid == null || Grid.Clear(a,b);
+        public bool Clear(Vector2 a, Vector2 b) => Network != null ? Network.Clear(a,b) : Grid == null || Grid.Clear(a,b);
         public bool Contains(Vector2 p) => Math.Abs(p.X) <= Limits.X && Math.Abs(p.Y) <= Limits.Y && Clear(p,p);
         public bool AtGate(Vector2 p) => Destination != null && Vector2.Distance(p, Gate) <= Radius;
         public bool SafeSpawn(Vector2 p) => Contains(p) && !AtGate(p);

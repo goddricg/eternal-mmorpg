@@ -22,6 +22,9 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private LocalConnection link;
     private Camera view;
+    private RedweirGameplayPresentation redweir;
+    private bool cityPoseValid = true;
+    private bool CityMode => redweir != null && map?.Network != null && redweir.IsSurface(map.Network);
     private SpriteRenderer player;
     private AdventureActor adventure;
     private int lastPaletteEntity = -1;
@@ -157,11 +160,19 @@ public sealed class PrototypeWorld : MonoBehaviour
     private void Start()
     {
         link = GetComponent<LocalConnection>();
-        view = new GameObject("Orbit").AddComponent<Camera>();
-        view.orthographic = true;
-        view.orthographicSize = 5.8f;
-        view.clearFlags = CameraClearFlags.SolidColor;
-        view.backgroundColor = new Color(.07f, .095f, .15f);
+        if (RedweirGameplayPresentation.Requested)
+        {
+            redweir = new RedweirGameplayPresentation();
+            view = redweir.Camera;
+        }
+        else
+        {
+            view = new GameObject("Orbit").AddComponent<Camera>();
+            view.orthographic = true;
+            view.orthographicSize = 5.8f;
+            view.clearFlags = CameraClearFlags.SolidColor;
+            view.backgroundColor = new Color(.07f, .095f, .15f);
+        }
 
         turf = Paint("55947A");
         rim = Paint("326253");
@@ -235,6 +246,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         ClearMonsters();
         ClearLoot();
         lootCursor.Dispose();
+        redweir?.Dispose();
         if (thaiOsFont != null)
         {
             Destroy(thaiOsFont);
@@ -254,13 +266,17 @@ public sealed class PrototypeWorld : MonoBehaviour
         bool inHud = screen.x <= 360 && screen.y >= Screen.height - 114;
         bool inStats = localStats != null && screen.x <= 274 && screen.y >= Screen.height - 324;
         bool inInv = inventoryUi.IsPointerOver(screen);
-        return inHud || inStats || inInv;
+        return inHud || inStats || inInv || (CityMode && !inventoryUi.IsOpen && redweir.BlocksPointer(screen));
     }
 
     private void SetVisible(bool value)
     {
         player.enabled = value;
-        foreach (var item in new[] { floor, pad, shadow, localRing }) item.gameObject.SetActive(value);
+        floor.gameObject.SetActive(value && !CityMode);
+        pad.gameObject.SetActive(value && !CityMode);
+        shadow.gameObject.SetActive(value);
+        localRing.gameObject.SetActive(value);
+        redweir?.SetVisible(value && CityMode);
         marker.gameObject.SetActive(false);
         targetRing.gameObject.SetActive(false);
     }
@@ -331,6 +347,13 @@ public sealed class PrototypeWorld : MonoBehaviour
         ClearRemotes();
         ClearMonsters();
         ClearLoot();
+        if (next.Network != null && (redweir == null || !redweir.IsSurface(next.Network)))
+        {
+            Debug.LogError("REDWEIR_WORLD_BLOCKED Unmatched client surface");
+            ExitWorldVisuals();
+            link.LeaveWorld();
+            return;
+        }
         map = next;
         generation = seq;
         localServerPos = arrival;
@@ -339,14 +362,33 @@ public sealed class PrototypeWorld : MonoBehaviour
         localLastUpdateTime = Time.unscaledTime;
 
         SetVisible(true);
-        floor.localScale = new Vector3(map.Limits.X * 2, .18f, map.Limits.Y * 2);
-        floor.position = Vector3.down * .09f;
-        turf.color = map.Id == "Map_A" ? new Color(.28f, .59f, .47f) : new Color(.36f, .48f, .76f);
-        rim.color = turf.color * .55f;
-        pad.position = new Vector3(map.Gate.X, .02f, map.Gate.Y);
-        player.transform.position = arrival;
-        shadow.position = arrival;
-        localRing.position = arrival;
+        if (!CityMode)
+        {
+            floor.localScale = new Vector3(map.Limits.X * 2, .18f, map.Limits.Y * 2);
+            floor.position = Vector3.down * .09f;
+            turf.color = map.Id == "Map_A" ? new Color(.28f, .59f, .47f) : new Color(.36f, .48f, .76f);
+            rim.color = turf.color * .55f;
+            pad.position = new Vector3(map.Gate.X, .02f, map.Gate.Y);
+            cityPoseValid = true;
+            player.transform.position = arrival;
+            shadow.position = arrival;
+            localRing.position = arrival;
+        }
+        else
+        {
+            if (!RedweirGameplayPresentation.TryProject(map.Network, arrival, out var planted))
+            {
+                Debug.LogError("REDWEIR_WORLD_BLOCKED Spawn has no rendered surface");
+                ExitWorldVisuals();
+                link.LeaveWorld();
+                return;
+            }
+            SetCityAvatarVisible(true);
+            player.transform.position = planted;
+            shadow.position = planted;
+            localRing.position = planted;
+            redweir.MoveCamera(planted, 0);
+        }
         Physics.SyncTransforms();
 
         Debug.Log("World " + WorldProtocol.FormatPos(map.Id, generation, arrival.x, arrival.z));
@@ -650,7 +692,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         localMoving = state.Moving;
         localLastUpdateTime = Time.unscaledTime;
 
-        if (!localMoving && Vector3.Distance(point, marker.position) < .15f)
+        var markerFlat = marker.position;
+        if (CityMode) markerFlat.y = 0f;
+        if (!localMoving && Vector3.Distance(point, markerFlat) < .15f)
             marker.gameObject.SetActive(false);
     }
 
@@ -761,7 +805,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             return;
         }
         int palette = Traveler.PaletteForIdentity(state.Tag, state.EntityId);
-        var created = new RemotePlayerView(state, shadowMat);
+        var created = new RemotePlayerView(state, shadowMat, CityMode ? map.Network : null);
         remotes[state.EntityId] = created;
         if (logEvent)
             Debug.Log($"MP REMOTE_SPAWN {state.EntityId} {state.Tag} {state.MapId} palette={palette} remotes={remotes.Count}");
@@ -1242,6 +1286,15 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 
+    private void SetCityAvatarVisible(bool show)
+    {
+        if (cityPoseValid && !show) Debug.LogWarning("REDWEIR_VISUAL_SURFACE_MISS local");
+        cityPoseValid = show;
+        player.enabled = show;
+        shadow.gameObject.SetActive(show);
+        localRing.gameObject.SetActive(show);
+    }
+
     private void StepLocalVisual(float dt)
     {
         Vector3 estimated = localServerPos;
@@ -1252,6 +1305,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
 
         Vector3 current = player.transform.position;
+        if (CityMode) current.y = 0f;
         Vector3 next;
         float error = Vector3.Distance(current, estimated);
         if (error > LocalSnapDistance)
@@ -1268,6 +1322,17 @@ public sealed class PrototypeWorld : MonoBehaviour
             next = Vector3.Lerp(current, estimated, alpha);
         }
 
+        if (CityMode)
+        {
+            if (!RedweirGameplayPresentation.TryProject(map.Network, next, out var planted) &&
+                !RedweirGameplayPresentation.TryProject(map.Network, localServerPos, out planted))
+            {
+                SetCityAvatarVisible(false);
+                return;
+            }
+            SetCityAvatarVisible(true);
+            next = planted;
+        }
         player.transform.position = next;
         localHitFlash = Mathf.Max(0f, localHitFlash - dt);
         localAttackPulse = Mathf.Max(0f, localAttackPulse - dt);
@@ -1287,6 +1352,18 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private void Orbit(float angle)
     {
+        if (CityMode)
+        {
+            if (cityPoseValid)
+            {
+                redweir.MoveCamera(player.transform.position, angle - yaw);
+                player.transform.rotation = view.transform.rotation;
+                if (localDead) adventure.ClearCombat();
+                adventure.Draw(DirectionalSpriteController.Sector(facing, view.transform.forward, view.transform.right),
+                    localMoving && !localDead, Time.timeAsDouble);
+            }
+            return;
+        }
         yaw = Mathf.Clamp(angle, -90, 90);
         var rotation = Quaternion.Euler(36, 35 + yaw, 0);
         view.transform.SetPositionAndRotation(player.transform.position - rotation * Vector3.forward * 18, rotation);
@@ -1298,10 +1375,19 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private bool SelectGround(Vector2 screen)
     {
-        if (!floor.GetComponent<Collider>().Raycast(view.ScreenPointToRay(screen), out var hit, 100) ||
-            hit.normal.y < .9f) return false;
-        link.Walk(map.Id, generation, hit.point);
-        marker.position = hit.point;
+        Vector3 target;
+        if (CityMode)
+        {
+            if (!cityPoseValid || !redweir.TryPick(screen, out target)) return false;
+        }
+        else
+        {
+            if (!floor.GetComponent<Collider>().Raycast(view.ScreenPointToRay(screen), out var hit, 100) ||
+                hit.normal.y < .9f) return false;
+            target = hit.point;
+        }
+        link.Walk(map.Id, generation, target);
+        marker.position = target;
         marker.gameObject.SetActive(true);
         return true;
     }
@@ -1438,8 +1524,13 @@ public sealed class PrototypeWorld : MonoBehaviour
             Vector2 screen = mouse.position.ReadValue();
             if (!IsPointerBlockedByUi(screen))
             {
-                hitMon = TryPickMonster(screen, out clickedMonster, out monDist);
-                hitLoot = TryPickLoot(screen, out clickedLoot, out lootDist);
+                // C2C authors only safe town walking and normal inventory. Field target/loot
+                // selection stays on the existing path; no town fixtures or range rules are added.
+                if (!CityMode)
+                {
+                    hitMon = TryPickMonster(screen, out clickedMonster, out monDist);
+                    hitLoot = TryPickLoot(screen, out clickedLoot, out lootDist);
+                }
                 hoveringLoot = hitLoot && (!hitMon || lootDist <= monDist);
                 if (hoveringLoot) hoveredLootView = clickedLoot;
             }
@@ -2235,10 +2326,10 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     private void DrawNameplate(Vector3 worldPos, string text)
     {
-        var screen = view.WorldToScreenPoint(worldPos + Vector3.up * 1.75f);
+        var screen = view.WorldToScreenPoint(worldPos + (CityMode ? view.transform.up * 2f : Vector3.up * 1.75f));
         if (screen.z <= 0f) return;
         float width = Mathf.Max(74f, text.Length * 8.2f + 14f);
-        GUI.Box(new Rect(screen.x - width * 0.5f, Screen.height - screen.y - 22f, width, 22f), text);
+        GUI.Box(new Rect(screen.x - width * 0.5f, Screen.height - screen.y - 22f - (CityMode ? 4f : 0f), width, 22f), text);
     }
 
     private void DrawLootLabel(Vector3 worldPos, string text, Color labelColor)
@@ -2387,15 +2478,21 @@ public sealed class PrototypeWorld : MonoBehaviour
             GUI.Label(new Rect(22, 40, 210, 22), $"{map.Id}  X {pos.x:F2}  Z {pos.z:F2}");
             GUI.Label(new Rect(22, 60, 214, 20), $"Peers: {remotes.Count}  Mon: {monsters.Count}  Loot: {worldLoot.Count}");
 
-            var gate = view.WorldToScreenPoint(pad.position);
-            if (gate.z > 0f)
-                GUI.Box(new Rect(gate.x - 40, Screen.height - gate.y - 48, 80, 24), map.Destination);
+            if (!CityMode && map.Destination != null)
+            {
+                var gate = view.WorldToScreenPoint(pad.position);
+                if (gate.z > 0f)
+                    GUI.Box(new Rect(gate.x - 40, Screen.height - gate.y - 48, 80, 24), map.Destination);
+            }
+            if (CityMode && !inventoryUi.IsOpen)
+                redweir.DrawMinimap(player.transform.position, cityPoseValid, remotes.Values);
 
-            if (!string.IsNullOrEmpty(localTag))
+            if ((!CityMode || cityPoseValid) && !string.IsNullOrEmpty(localTag))
                 DrawNameplate(player.transform.position, localDead ? $"You [{localTag}] [DEAD]" : $"You [{localTag}]");
 
             foreach (var remote in remotes.Values)
-                DrawNameplate(remote.VisualPosition, remote.IsDead ? $"{remote.Tag} [DEAD]" : remote.Tag);
+                if (!CityMode || remote.IsVisualVisible)
+                    DrawNameplate(remote.VisualPosition, remote.IsDead ? $"{remote.Tag} [DEAD]" : remote.Tag);
 
             foreach (var monster in monsters.Values)
             {
@@ -2426,7 +2523,8 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (GUI.Button(new Rect(248, 37, 98, 24), link.Online ? "Disconnect" : "Reconnect"))
                 link.Toggle();
         }
-        GUI.Label(new Rect(22, 84, 326, 20), "Click ground/loot/monster   I Inv   Q/E Orbit");
+        GUI.Label(new Rect(22, 84, 326, 20), CityMode ?
+            "Safe town   I Inventory   O Overview   Right drag" : "Click ground/loot/monster   I Inv   Q/E Orbit");
 
         if (localStats != null && screenState == ClientScreenState.InWorld)
         {

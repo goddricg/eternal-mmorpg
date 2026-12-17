@@ -213,6 +213,44 @@ public sealed class LocalConnection : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void StartClient()
     {
+        if (RedweirGameplayPresentation.Requested)
+        {
+            if (!RedweirGameplayPresentation.TryFindPinnedScene(out _, out _, out var detail))
+            {
+                Debug.LogError("REDWEIR_GAMEPLAY_BLOCKED " + detail);
+                Application.Quit(12);
+                return;
+            }
+            var args = Environment.GetCommandLineArgs();
+            int portIndex = Array.IndexOf(args, "--port");
+            if (portIndex < 0 || portIndex + 1 >= args.Length ||
+                !int.TryParse(args[portIndex + 1], out var port) || port == 47777)
+            {
+                Debug.LogError("REDWEIR_GAMEPLAY_BLOCKED Explicit non-default isolated --port required");
+                Application.Quit(12);
+                return;
+            }
+            try { Endpoint(args); }
+            catch (ArgumentException)
+            {
+                Debug.LogError("REDWEIR_GAMEPLAY_BLOCKED Invalid loopback endpoint");
+                Application.Quit(12);
+                return;
+            }
+            if (Array.Exists(args, City.IsIncompatibleLaunchArgument))
+            {
+                Debug.LogError("REDWEIR_GAMEPLAY_BLOCKED City gameplay requires normal login");
+                Application.Quit(12);
+                return;
+            }
+            Debug.Log("REDWEIR_CONNECTION_OWNER LocalConnection");
+        }
+        else if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == RedweirGameplayPresentation.SceneName)
+        {
+            Debug.LogError("REDWEIR_GAMEPLAY_BLOCKED Explicit Redweir mode required for this city build");
+            Application.Quit(12);
+            return;
+        }
         var host = new GameObject("Local connection");
         DontDestroyOnLoad(host);
         host.AddComponent<LocalConnection>();

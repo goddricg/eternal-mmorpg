@@ -528,7 +528,7 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                     insert.Parameters.AddWithValue("$aid", accountId.ToString("N"));
                     insert.Parameters.AddWithValue("$n", name);
                     insert.Parameters.AddWithValue("$c", created);
-                    insert.Parameters.AddWithValue("$m", mapId);
+                    insert.Parameters.AddWithValue("$m", RedweirCitySave.Key(mapId));
                     insert.Parameters.AddWithValue("$x", (double)posX);
                     insert.Parameters.AddWithValue("$z", (double)posZ);
                     insert.ExecuteNonQuery();
@@ -620,7 +620,7 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                         WHERE character_id = $id;
                         """;
                 }
-                cmd.Parameters.AddWithValue("$m", mapId);
+                cmd.Parameters.AddWithValue("$m", RedweirCitySave.Key(mapId));
                 cmd.Parameters.AddWithValue("$x", (double)posX);
                 cmd.Parameters.AddWithValue("$z", (double)posZ);
                 cmd.Parameters.AddWithValue("$id", characterId.ToString("N"));
@@ -657,7 +657,7 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
 
                 foreach (var u in updates)
                 {
-                    pMap.Value = u.MapId;
+                    pMap.Value = RedweirCitySave.Key(u.MapId);
                     pX.Value = (double)u.PosX;
                     pZ.Value = (double)u.PosZ;
                     pId.Value = u.CharacterId.ToString("N");
@@ -715,7 +715,7 @@ internal sealed partial class SqlitePersistenceStore : IPersistenceStore
                     if (written.GetValueOrDefault(u.CharacterId, committedVitals.GetValueOrDefault(u.CharacterId)) >= u.Sequence)
                         continue;
                     string idStr = u.CharacterId.ToString("N");
-                    pMap.Value = u.MapId;
+                    pMap.Value = RedweirCitySave.Key(u.MapId);
                     pX.Value = (double)u.PosX;
                     pZ.Value = (double)u.PosZ;
                     pId.Value = idStr;
