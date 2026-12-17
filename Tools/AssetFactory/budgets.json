@@ -1,0 +1,63 @@
+{
+  "targetTriangles": {
+    "landmark": [
+      20000,
+      40000
+    ],
+    "specialBuildingOrBridge": [
+      10000,
+      25000
+    ],
+    "residentialOrShop": [
+      5000,
+      12000
+    ],
+    "mira": [
+      8000,
+      15000
+    ],
+    "boat": [
+      5000,
+      15000
+    ],
+    "tree": [
+      1500,
+      5000
+    ],
+    "bushOrFlower": [
+      300,
+      1500
+    ],
+    "generalProp": [
+      300,
+      2000
+    ],
+    "smallProp": [
+      100,
+      500
+    ]
+  },
+  "texturePixels": {
+    "hero": [
+      2048,
+      2048
+    ],
+    "building": [
+      1024,
+      2048
+    ],
+    "natureOrProp": [
+      512,
+      1024
+    ],
+    "smallProp": [
+      256,
+      512
+    ]
+  },
+  "lod": [
+    1,
+    0.45,
+    0.15
+  ]
+}

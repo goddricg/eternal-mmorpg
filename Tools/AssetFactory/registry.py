@@ -22,11 +22,14 @@ def scan(p):
         return sha,d,im.size
 
 def build(root, out, models):
+    if out.resolve()!=Path('D:/EternalAssetFactory/Redweir').resolve(): raise ValueError('Use persistent source cache')
     rules=json.loads((root/'factory.json' if (root/'factory.json').exists() else Path(__file__).with_name('Redweir.json')).read_text())
     selected=sorted((classify(p,rules),p) for p in root.glob('*/*.png') if classify(p,rules))
     counts=Counter(i for i,p in selected)
     if [counts[i] for i in range(1,len(rules['counts'])+1)]!=rules['counts']: raise ValueError(counts)
-    db=sqlite3.connect(out/'registry.sqlite')
+    db=sqlite3.connect(Path('D:/EternalAssetFactory/Redweir/registry.sqlite').as_uri()+'?mode=rw',uri=True)
+    if db.execute('pragma integrity_check').fetchall()!=[('ok',)] or not db.execute('select count(*) from deployments').fetchone()[0]:
+        raise ValueError("Stop and reconcile with Studio")
     db.executescript("""
     CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,batch INTEGER,source TEXT,sha TEXT,dhash TEXT,width INTEGER,height INTEGER,review TEXT,job TEXT,locked INTEGER DEFAULT 1);
     CREATE TABLE IF NOT EXISTS jobs(key TEXT PRIMARY KEY,state TEXT DEFAULT 'HOLD',task TEXT UNIQUE,generation INTEGER,texture INTEGER,export INTEGER,spent INTEGER,model TEXT,settings TEXT);

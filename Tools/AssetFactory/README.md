@@ -1,21 +1,21 @@
 # Asset Factory · Phase 008-D
 
-Use a single SQLite ledger per city. Keep the live DB, downloaded images and GLBs outside Git. On this workstation the live DB is `Builds/AssetFactory/registry.sqlite`. Preserve it across build cleanup. Queue.csv is a read-only export. A missing DB requires reconciliation with Studio before any submission.
+Use a single SQLite ledger per city. Keep the live DB, downloaded images and GLBs outside Git. On this workstation the live DB is `D:/EternalAssetFactory/Redweir/registry.sqlite`. Preserve it across build cleanup. Queue.csv is a read-only export. A missing DB requires reconciliation with Studio before any submission.
 
 ## Intake
 
 Run from the repo root with Python 3.11 and Pillow. Another city can provide factory.json under its source directory with the same rule structure as Redweir.json. First matching batch rule wins.
 
 ```powershell
-python -B Tools/AssetFactory/registry.py "H:/My Drive/Eternal/Eternal MMORPG/Design/Redweir" Builds/AssetFactory D:/Mimi-Redweir/Drops
-python -B Tools/AssetFactory/test_ledger.py Builds/AssetFactory/registry.sqlite
+python -B Tools/AssetFactory/registry.py "H:/My Drive/Eternal/Eternal MMORPG/Design/Redweir" D:/EternalAssetFactory/Redweir D:/Mimi-Redweir/Drops
+python -B Tools/AssetFactory/test_ledger.py D:/EternalAssetFactory/Redweir/registry.sqlite
 ```
 
 The scan validates counts, caches bytes by SHA-256 and checks horizontal image hashes at Hamming distance ≤6. Similarity and local filename matches are review hints. The ledger stores the generation request separately from design placement. The combined hash of source and settings identifies work. Changes to an existing ID require review. Locked is the default for every site.
 
 ## Production gates
 
-No cloud credentials or active paid worker are included. Only after SAN approval, use ledger.reserve with the approved job hash and cumulative ceiling, provider quote and verified capacity. Mark submitted with the returned task ID. For an interrupted DISPATCHING state reconcile in Studio first. Never send again on network timeout. Poll RUNNING by task ID. Use settle only for a confirmed terminal result and actual cost. Only FAILED allows a new reservation with retry=True. Reconcile any charges from prior attempts. Mira is reuse-only. The fixture test runs in memory.
+Use cloud.open_live() and Worker with Studio(transport, transport.tools, approved_hosts). studio_transport.Transport() uses Codex OAuth and defaults to read only. Only enable dispatch after verification. Bind verified account and task receipt callbacks. Missing receipts pause settlement. Keep all batch jobs on hold. Only after SAN approval, let Worker call ledger.reserve with the approved job hash and cumulative ceiling, provider quote and verified capacity. Mark submitted with the returned task ID. For an interrupted DISPATCHING state reconcile in Studio first. Never send again on network timeout. Poll RUNNING by task ID. Use settle only for a confirmed terminal result and actual cost. Only FAILED allows a new reservation with retry=True. Reconcile any charges from prior attempts. Mira is reuse-only. The fixture test runs in memory.
 
 ## Local processing
 
@@ -43,3 +43,19 @@ placement.plan emits a Unity MCP snippet for a single visual or decoration ancho
 ```powershell
 dotnet run -c Release --project Tests/RedweirWalkability -- --redweir-gameplay
 ```
+
+## v1.1 verification and recovery
+
+Keep the single live registry, sources, survey and Masters under D:/EternalAssetFactory/Redweir. Recovery/*.sqlite.bak files are offline snapshots only. migrate.py is a one-time move from v1.0 with writers stopped. Never rerun it to recover missing state. Reconcile with Studio before unlocking dispatch.
+
+From Main run python -B Tools/AssetFactory/cloud_test.py and python -B Tools/AssetFactory/test_placement.py (NumPy). The schema test needs a current authenticated tool inventory in Builds/AssetFactory/tripo-tools.json without credentials. Run survey.csx through Unity MCP only on a clean pinned city. Review the new-survey output against the scene, profile and anchors before replacing the persistent snapshot and updating DIGESTS. Keep UNKNOWN locks closed.
+
+Use budgets.json as review targets. For Mira use reduce.mjs on the existing 80k intermediate with target 15000. Run Blender in background as documented in lod.py with height 3.6 (review scale). Copy LOD0.fbx over Mira.fbx preserving its GUID and copy LOD1 and LOD2 alongside it. lod.csx converts the original single-renderer prefab once. For another asset map materials by FBX slot, set cutouts for foliage and inspect all three levels in Unity. Do not run on a populated hierarchy. Archive high resolution inputs outside Assets.
+
+## Local Unity Bridge only
+
+No redistribution permission established. Obtain Tripo3d_Unity_Bridge-latest.zip locally and verify SHA256 B2B5C84FC780A621B9B985F670DAB5391304B62EBBA82CA5260C9AAD19844532. With the editor closed, extract Tripo3d_Unity_Bridge outside the project. Check package.json for com.tripo3d.unitybridge 1.0.14 (Unity 2021.3 minimum). In Editor/StartupCleanup.cs replace only the class attribute [InitializeOnLoad] with the following line before installation.
+
+    // Local safety: never automatically delete project assets or unrelated cache folders.
+
+Verify there is no other automatic invocation. Copy the patched directory containing package.json to Client/Packages/com.tripo3d.unitybridge if absent. Reopen Main with 6000.7.0f1. Verify the embedded package, bundled websocket-sharp, built-in jsonserialize 1.0.0, lockfile diff and Editor Console. Do not stage the local package or lockfile with Factory.
